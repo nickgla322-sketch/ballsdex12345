@@ -9,7 +9,7 @@ const PlayerLoan = require('../models/playerLoan');
 const GameweekState = require('../models/gameweekState');
 const Teams = require('../models/teams');
 const { withRosterSlot, getRosterCount } = require('./roster');
-const { recordTeamRelease, recordTeamSigning } = require('./transferHistory');
+const { recordTeamRelease, recordTeamSigning, recordTeamLoan, completeTeamLoan } = require('./transferHistory');
 
 const FREE_AGENT_ROLE_ID = '1374495332846669956';
 const LOAN_OFFER_LIFETIME_MS = 24 * 60 * 60 * 1000;
@@ -277,6 +277,11 @@ async function activateLoan(loan, client) {
 
     // Transaction logging must never roll back an otherwise successful loan.
     await postLoanTransaction(client, claimed);
+    await recordTeamLoan({
+      guildId: claimed.guildId,
+      playerId: claimed.playerId,
+      loan: claimed,
+    }).catch(error => console.error('Could not record loan in transfer history:', error));
 
     await recordTeamRelease({
       guildId: claimed.guildId,
@@ -439,6 +444,13 @@ async function returnLoan(loan, guild) {
     await member.roles.remove(loan.originTeamRoleId, 'Rolling back failed loan completion').catch(() => {});
     throw error;
   }
+
+  await completeTeamLoan({
+    guildId: loan.guildId,
+    playerId: loan.playerId,
+    loanId: loan._id,
+    returnedAt: loan.returnedAt || new Date(),
+  }).catch(error => console.error('Could not mark loan as returned in transfer history:', error));
 
   await recordTeamRelease({
     guildId: loan.guildId,
