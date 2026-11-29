@@ -13,6 +13,7 @@ const getGuildMembers = require('../../utils/getGuildMembers');
 const Divisions = require('../../models/divisions');
 const Teams = require('../../models/teams');
 const Staffs = require('../../models/staffs');
+const PlayerLoan = require('../../models/playerLoan');
 
 function getTeamLogoUrl(emoji) {
   if (!emoji) return null;
@@ -68,7 +69,7 @@ function createTeamMenu(teams, customId) {
   return new ActionRowBuilder().addComponents(menu);
 }
 
-function createPlayerList(membersWithRole, staff) {
+function createPlayerList(membersWithRole, staff, loanedAway = []) {
   const staffByUser = new Map();
 
   for (const member of staff) {
@@ -95,6 +96,10 @@ function createPlayerList(membersWithRole, staff) {
     }
 
     lines.push(`• <@${id}> ${label}`);
+  }
+
+  for (const loan of loanedAway) {
+    lines.push(`• <@${loan.playerId}> (Loaned away to ${loan.destinationTeamName} for ${loan.durationWeeks} gameweek${loan.durationWeeks === 1 ? '' : 's'})`);
   }
 
   if (lines.length === 0) {
@@ -291,11 +296,29 @@ module.exports = {
         const role = interaction.guild.roles.cache.get(teamRoleId);
         const membersWithRole = role ? role.members : new Map();
 
-        const playerList = createPlayerList(membersWithRole, staff);
+        const loanedAway = await PlayerLoan.find({
+          guildId: interaction.guild.id,
+          originTeamRoleId: teamRoleId,
+          status: 'active',
+        }).lean();
+
+        const loanedIn = await PlayerLoan.find({
+          guildId: interaction.guild.id,
+          destinationTeamRoleId: teamRoleId,
+          status: 'active',
+        }).lean();
+
+        const playerList = createPlayerList(membersWithRole, staff, loanedAway);
 
         const guildIcon = interaction.guild.iconURL({
           size: 256,
         });
+
+        const loanedInLines = loanedIn.map(loan =>
+          `• <@${loan.playerId}> (Currently loaned from ${loan.originTeamName} for ${loan.durationWeeks} gameweek${loan.durationWeeks === 1 ? '' : 's'})`
+        );
+        const combinedPlayerList = [playerList, ...loanedInLines].filter(Boolean).join('\\n');
+        const rosterCount = membersWithRole.size + loanedAway.length;
 
         const embed = new EmbedBuilder()
           .setColor('#3498db')
@@ -326,8 +349,8 @@ module.exports = {
               inline: true,
             },
             {
-              name: `Players (${membersWithRole.size}/14)`,
-              value: playerList,
+              name: `Players (${rosterCount}/16)`,
+              value: combinedPlayerList,
               inline: false,
             }
           )
