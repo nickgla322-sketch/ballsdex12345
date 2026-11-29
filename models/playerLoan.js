@@ -10,6 +10,8 @@ const playerLoanSchema = new mongoose.Schema({
   destinationTeamName: { type: String, required: true },
   initiatedBy: { type: String, required: true },
   destinationChairmanId: { type: String, required: true },
+  loansChannelMessageId: { type: String, default: null },
+  loansChannelId: { type: String, default: null },
   playerDmMessageId: { type: String, default: null },
   playerDmChannelId: { type: String, default: null },
   chairmanDmMessageId: { type: String, default: null },
