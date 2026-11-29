@@ -35,10 +35,12 @@ function makePage(records, page, pageCount, target) {
     const duration = durationLabel(record.startedAt, record.endedAt);
     const signedBy = record.signedBy ? `<@${record.signedBy}>` : 'N/A';
     const status = ended ? `Left: <t:${ended}:f>` : '**Currently on this team**';
-    const sourceNote = record.source === 'baseline'
-      ? '\\n_Starting record: player was already on this team when tracking began; earlier date/signer unavailable._'
+    const baseline = record.source === 'baseline';
+    const startLabel = baseline ? 'Tracking began' : 'Signed';
+    const sourceNote = baseline
+      ? '\\n_This player was already on the team when tracking began; original signing date and signer are unavailable._'
       : '';
-    return `**${number}. ${record.teamName || 'Unknown team'}**\\nSigned: <t:${started}:f>\\n${status}\\nTime at team: **${duration}**\\nSigned by: ${signedBy}${sourceNote}`;
+    return `**${number}. ${record.teamName || 'Unknown team'}**\\n${startLabel}: <t:${started}:f>\\n${status}\\nTime recorded: **${duration}**\\nSigned by: ${signedBy}${sourceNote}`;
   }).join('\\n\\n');
 
   const embed = new EmbedBuilder()
