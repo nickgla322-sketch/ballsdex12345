@@ -6,13 +6,14 @@ const {
   ButtonStyle,
   ComponentType,
   MessageFlags,
+  EmbedBuilder,
 } = require('discord.js');
 
 const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
 const PlayerLoan = require('../../models/playerLoan');
 const getGuildMembers = require('../../utils/getGuildMembers');
-const { LOAN_OFFER_LIFETIME_MS, loanButtons } = require('../../utils/loanManager');
+const { LOAN_OFFER_LIFETIME_MS, loanButtons, buildLoanEmbed } = require('../../utils/loanManager');
 const LOANS_CHANNEL_ID = '1576704752396411091';
 
 const CHAIRMAN_ROLE_ID = '1374495155310297099';
@@ -280,37 +281,33 @@ module.exports = {
         return interaction.editReply({ content: 'The Loans channel could not be accessed. No loan offer was sent.', components: [] });
       }
 
-      const offerContent =
-        `## PLAYER LOAN OFFER\\n` +
-        `Player: <@${playerId}>\\n` +
-        `From: **${originTeam.name}**\\n` +
-        `To: **${destinationTeam.name}**\\n` +
-        `Duration: **${durationWeeks} completed gameweek(s)**\\n` +
-        `Initiated by: <@${interaction.user.id}> (origin team chairman)\\n` +
-        `Destination chairman: <@${currentDestinationChairman.userId}>\\n\\n` +
-        `**How to respond:** The player and destination chairman must each use the Accept Loan or Decline buttons below. Only those two users can respond.\\n` +
-        `**Expires:** <t:${expiresUnix}:F> (<t:${expiresUnix}:R>). The offer expires in **1 day**.\\n` +
-        `The player remains with **${originTeam.name}** unless and until both parties accept.`;
+      const offerEmbed = await buildLoanEmbed(loan, client, {
+        title: 'PLAYER LOAN OFFER',
+        description: 'A player loan has been proposed. Both required parties must approve before the player changes teams.',
+      });
 
       let offerMessage;
       try {
-        offerMessage = await loanChannel.send({ content: offerContent, components: [loanButtons(loan._id.toString())], allowedMentions: { parse: [] } });
+        offerMessage = await loanChannel.send({ embeds: [offerEmbed], components: [loanButtons(loan._id.toString())], allowedMentions: { parse: [] } });
         loan.loansChannelMessageId = offerMessage.id;
         loan.loansChannelId = LOANS_CHANNEL_ID;
         await loan.save();
 
-        const common = `Loan offer details:\\nPlayer: <@${playerId}>\\nFrom: **${originTeam.name}**\\nTo: **${destinationTeam.name}**\\nDuration: **${durationWeeks} completed gameweek(s)**\\nInitiated by: <@${interaction.user.id}>\\nExpires: <t:${expiresUnix}:F> (in 1 day).\\n\\nTo accept or deny, go to <#${LOANS_CHANNEL_ID}> and click **Accept Loan** or **Decline** on the offer post.`;
-        const originDm = `You created a loan offer for <@${playerId}> to move from **${originTeam.name}** to **${destinationTeam.name}** for ${durationWeeks} completed gameweek(s).\\n\\nThe player and destination chairman have both been sent a DM explaining how to accept or deny the offer. The official offer is posted in <#${LOANS_CHANNEL_ID}> and expires in 1 day. You do not need to accept your own offer; only the player and destination chairman can use the buttons.\\n\\nOffer details:\\nPlayer: <@${playerId}>\\nFrom: **${originTeam.name}**\\nTo: **${destinationTeam.name}**\\nDuration: **${durationWeeks} completed gameweek(s)**\\nInitiated by: <@${interaction.user.id}>\\nExpires: <t:${expiresUnix}:F> (in 1 day).`;
-        const destinationDm = `Your team has received a player loan offer. As destination chairman, you must accept or deny it.\\n\\n${common}`;
-        const playerDm = `You have been placed in a player loan offer deal. This is only a proposal; your team will not change unless both you and the destination chairman accept.\\n\\n${common}`;
+        const commonEmbed = await buildLoanEmbed(loan, client, {
+          title: 'PLAYER LOAN OFFER',
+          description: 'Review the details below, then respond using the buttons on the official offer in the Loans channel.',
+        });
+        const originEmbed = EmbedBuilder.from(commonEmbed).setDescription('You created this offer. The player and destination chairman must both accept; you do not need to respond.');
+        const destinationEmbed = EmbedBuilder.from(commonEmbed).setDescription(`Your team has received this loan offer. As destination chairman, you must accept or decline it in <#${LOANS_CHANNEL_ID}>.`);
+        const playerEmbed = EmbedBuilder.from(commonEmbed).setDescription(`You are the player named in this proposed loan. Your team will not change unless both you and the destination chairman accept in <#${LOANS_CHANNEL_ID}>.`);
 
         const originUser = await client.users.fetch(interaction.user.id);
         const playerUser = await client.users.fetch(playerId);
         const destinationUser = await client.users.fetch(currentDestinationChairman.userId);
         await Promise.all([
-          originUser.send({ content: originDm, allowedMentions: { parse: [] } }),
-          playerUser.send({ content: playerDm, allowedMentions: { parse: [] } }),
-          destinationUser.send({ content: destinationDm, allowedMentions: { parse: [] } }),
+          originUser.send({ embeds: [originEmbed], allowedMentions: { parse: [] } }),
+          playerUser.send({ embeds: [playerEmbed], allowedMentions: { parse: [] } }),
+          destinationUser.send({ embeds: [destinationEmbed], allowedMentions: { parse: [] } }),
         ]);
       } catch (deliveryError) {
         loan.status = 'failed';
@@ -330,7 +327,7 @@ module.exports = {
       }
 
       return interaction.editReply({
-        content: `Loan offer posted in <#${LOANS_CHANNEL_ID}> for <@${playerId}>: **${originTeam.name} → ${destinationTeam.name}**, ${durationWeeks} gameweek(s).\\n\\nThe player and destination chairman were sent instructions by DM. Both must use the buttons in the Loans channel within **1 day**. The offer expires <t:${expiresUnix}:R>.`,
+        content: `Loan offer posted in <#${LOANS_CHANNEL_ID}>. The player and destination chairman were sent an embed with instructions. Both must respond within 24 hours.`,
         components: [],
         allowedMentions: { parse: [] },
       });
