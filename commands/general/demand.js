@@ -9,6 +9,7 @@ const getGuildMembers = require('../../utils/getGuildMembers');
 const Teams = require('../../models/teams');
 const Staffs = require('../../models/staffs');
 const DemandCooldown = require('../../models/demandCooldown');
+const PlayerLoan = require('../../models/playerLoan');
 
 const FREE_AGENT_ROLE_ID = '1374495332846669956';
 const COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
@@ -39,6 +40,18 @@ module.exports = {
     activeDemands.add(userId);
 
     try {
+      const activeLoan = await PlayerLoan.findOne({
+        guildId: interaction.guild.id,
+        playerId: userId,
+        status: 'active',
+      }).lean();
+      if (activeLoan) {
+        return interaction.reply({
+          content: `You are currently loaned to **${activeLoan.destinationTeamName}**. You cannot use /demand or leave your loan early. Contact the President or Vice President about any loan issue.`,
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+
       const staffEntry = await Staffs.findOne({ userId });
 
       if (staffEntry) {
