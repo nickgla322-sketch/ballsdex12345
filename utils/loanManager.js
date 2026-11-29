@@ -16,22 +16,33 @@ const LOAN_OFFER_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const LOANS_CHANNEL_ID = '1576704752396411091';
 const activatingLoans = new Set();
 
+function formatTeamEmoji(team) {
+  const raw = String(team?.emoji || '').trim();
+  if (!raw) return '';
+  if (/^<a?:[a-zA-Z0-9_]+:\d+>$/.test(raw)) return raw;
+  if (/^\d{15,22}$/.test(raw)) {
+    const name = String(team?.name || 'team').toLowerCase().replace(/[^a-z0-9_]/g, '') || 'team';
+    return `<:${name}:${raw}>`;
+  }
+  return raw;
+}
+
 function loanProgress(loan) {
   const playerDeclined = loan.status === 'declined' && loan.declinedBy === loan.playerId;
   const chairmanDeclined = loan.status === 'declined' && loan.declinedBy === loan.destinationChairmanId;
   const playerMark = playerDeclined ? '❌' : loan.playerAccepted ? '✅' : '➖';
   const chairmanMark = chairmanDeclined ? '❌' : loan.chairmanAccepted ? '✅' : '➖';
   return [
-    { name: 'Player approval', value: `${playerMark} <@${loan.playerId}> — ${playerDeclined ? 'Declined' : loan.playerAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
-    { name: 'Destination chairman', value: `${chairmanMark} <@${loan.destinationChairmanId}> — ${chairmanDeclined ? 'Declined' : loan.chairmanAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
+    { name: 'Player approval', value: `${playerMark} <@${loan.playerId}> - ${playerDeclined ? 'Declined' : loan.playerAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
+    { name: 'Destination chairman', value: `${chairmanMark} <@${loan.destinationChairmanId}> - ${chairmanDeclined ? 'Declined' : loan.chairmanAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
   ];
 }
 
 async function buildLoanEmbed(loan, client, options = {}) {
   const originTeam = await Teams.findOne({ roleId: loan.originTeamRoleId }).lean();
   const destinationTeam = await Teams.findOne({ roleId: loan.destinationTeamRoleId }).lean();
-  const originLabel = `${originTeam?.emoji || ''} ${loan.originTeamName}`.trim();
-  const destinationLabel = `${destinationTeam?.emoji || ''} ${loan.destinationTeamName}`.trim();
+  const originLabel = `${formatTeamEmoji(originTeam)} ${originTeam?.name || loan.originTeamName}`.trim();
+  const destinationLabel = `${formatTeamEmoji(destinationTeam)} ${destinationTeam?.name || loan.destinationTeamName}`.trim();
   const expiresUnix = loan.expiresAt ? Math.floor(new Date(loan.expiresAt).getTime() / 1000) : null;
   const embed = new EmbedBuilder()
     .setColor(loan.status === 'active' || loan.status === 'completed' ? 0x2ecc71 : loan.status === 'declined' || loan.status === 'expired' || loan.status === 'failed' ? 0xe74c3c : 0x3498db)
@@ -39,7 +50,7 @@ async function buildLoanEmbed(loan, client, options = {}) {
     .setDescription(options.description || 'Loan details and approval progress.')
     .addFields(
       { name: 'Player', value: `<@${loan.playerId}>`, inline: true },
-      { name: 'Duration', value: `${loan.durationWeeks} completed gameweek(s)`, inline: true },
+      { name: 'Duration', value: `${loan.durationWeeks} gameweek${loan.durationWeeks === 1 ? '' : 's'}`, inline: true },
       { name: 'Loan route', value: `**${originLabel}** → **${destinationLabel}**`, inline: false },
       { name: 'Origin chairman', value: `<@${loan.initiatedBy}>`, inline: true },
       { name: 'Destination chairman', value: `<@${loan.destinationChairmanId}>`, inline: true },
