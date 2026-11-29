@@ -15,7 +15,10 @@ const { ROSTER_MAX, withRosterSlot } = require('../../utils/roster');
 
 const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
-const { recordTeamSigning, backfillFromDiscordLogs } = require('../../utils/transferHistory');
+const { recordTeamSigning } = require('../../utils/transferHistory');
+const TransferHistory = require('../../models/transferHistory');
+
+const POTENTIAL_LOAN_FRAUD_CHANNEL_ID = '1374495867691597976';
 
 const FREE_AGENT_ROLE_ID = '1374495332846669956';
 
@@ -174,11 +177,14 @@ module.exports = {
 
     const rosterCount = rosterResult.count;
 
-    // Import older release/signing logs before recording this signing so a
-    // transfer is still recognized even if the release predates DB tracking.
-    await backfillFromDiscordLogs(interaction.guild, client).catch(error => {
-      console.error('Failed to backfill transfer history before signing:', error);
-    });
+    // A prior club departure followed by a new signing is flagged for review.
+    // This checks the latest completed club stint, regardless of the time gap.
+    const previousClubStint = await TransferHistory.findOne({
+      guildId: interaction.guild.id,
+      playerId: player.id,
+      eventType: 'team',
+      endedAt: { $ne: null },
+    }).sort({ endedAt: -1, startedAt: -1 }).lean();
 
     await recordTeamSigning({
       guildId: interaction.guild.id,
@@ -186,6 +192,22 @@ module.exports = {
       team,
       signedBy: interaction.user.id,
     }).catch(error => console.error('Failed to record player signing:', error));
+
+    if (previousClubStint && previousClubStint.teamRoleId !== team.roleId) {
+      const fraudChannel = await client.channels.fetch(POTENTIAL_LOAN_FRAUD_CHANNEL_ID).catch(error => {
+        console.error('Could not fetch potential loan fraud channel:', error);
+        return null;
+      });
+      if (fraudChannel?.isTextBased()) {
+        await fraudChannel.send({
+          content:
+            `⚠️ **POTENTIAL LOAN FRAUD**\n` +
+            `<@${player.id}> was released/demanded from **${previousClubStint.teamName || 'their previous club'}** ` +
+            `and has now been signed to **${team.name}**.`,
+          allowedMentions: { users: [player.id] },
+        }).catch(error => console.error('Failed to post potential loan fraud alert:', error));
+      }
+    }
 
     const guild = interaction.guild;
     const teamLogoUrl = getTeamLogoUrl(team.emoji);
