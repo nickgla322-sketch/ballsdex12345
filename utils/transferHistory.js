@@ -1,0 +1,165 @@
+const TransferHistory = require('../models/transferHistory');
+const TransferHistoryMigration = require('../models/transferHistoryMigration');
+const LOG_CHANNEL_ID = '1374495742151884810';
+
+function mentionId(value, role = false) {
+  if (!value) return null;
+  const match = String(value).match(role ? /<@&(\d+)>/ : /<@!?(\d+)>/);
+  return match ? match[1] : null;
+}
+
+function fieldValue(fields, name) {
+  const field = (fields || []).find(item => item.name === name);
+  return field?.value || '';
+}
+
+function parseLogEmbed(embed, message) {
+  const title = embed.title || '';
+  const fields = embed.fields || [];
+  const teamRoleId = mentionId(fieldValue(fields, 'Team'), true);
+  if (!teamRoleId) return null;
+
+  const timestamp = embed.timestamp || message.createdAt?.toISOString();
+  const at = timestamp ? new Date(timestamp) : null;
+  if (!at || Number.isNaN(at.getTime())) return null;
+
+  if (title === 'Player Signed' || title === 'Staff Appointment') {
+    const playerId = mentionId(fieldValue(fields, title === 'Player Signed' ? 'Signed Player' : 'Appointed User'));
+    const signedBy = mentionId(fieldValue(fields, title === 'Player Signed' ? 'Signed By' : 'Appointed By'));
+    if (!playerId) return null;
+    return { type: 'sign', playerId, teamRoleId, teamName: fieldValue(fields, 'Team').replace(/<@&\d+>/g, '').trim() || 'Unknown team', signedBy, at };
+  }
+
+  if (title === 'Player Released' || title === 'Forced Signing Reported') {
+    const playerId = mentionId(fieldValue(fields, title === 'Player Released' ? 'Released Player' : 'Player Removed'));
+    if (!playerId) return null;
+    return { type: 'release', playerId, teamRoleId, at };
+  }
+
+  return null;
+}
+
+async function backfillFromDiscordLogs(guild, client) {
+  const migration = await TransferHistoryMigration.findOne({ guildId: guild.id }).lean();
+  if (migration?.backfilledAt) return;
+
+  const channel = await client.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
+  if (!channel?.isTextBased() || !channel.messages?.fetch) {
+    throw new Error('Transfer history log channel is unavailable or bot lacks message-history access.');
+  }
+
+  const messages = [];
+  let before;
+  while (true) {
+    const batch = await channel.messages.fetch({ limit: 100, ...(before ? { before } : {}) });
+    if (!batch.size) break;
+    messages.push(...batch.values());
+    before = batch.last().id;
+    if (batch.size < 100) break;
+  }
+
+  const events = [];
+  for (const message of messages) {
+    for (const embed of message.embeds || []) {
+      const event = parseLogEmbed(embed, message);
+      if (event) events.push(event);
+    }
+  }
+  events.sort((a, b) => a.at - b.at);
+
+  const openByPlayer = new Map();
+  for (const event of events) {
+    const open = openByPlayer.get(event.playerId);
+    if (event.type === 'sign') {
+      if (open) {
+        await TransferHistory.updateOne(
+          { _id: open._id, endedAt: null },
+          { $set: { endedAt: event.at } }
+        );
+      }
+      const record = await TransferHistory.create({
+        guildId: guild.id,
+        playerId: event.playerId,
+        teamRoleId: event.teamRoleId,
+        teamName: event.teamName || 'Unknown team',
+        signedBy: event.signedBy || null,
+        startedAt: event.at,
+        endedAt: null,
+        source: 'discord_log',
+      });
+      openByPlayer.set(event.playerId, record);
+    } else if (event.type === 'release') {
+      const matching = open && open.teamRoleId === event.teamRoleId ? open : null;
+      if (matching) {
+        await TransferHistory.updateOne(
+          { _id: matching._id, endedAt: null },
+          { $set: { endedAt: event.at } }
+        );
+        openByPlayer.delete(event.playerId);
+      }
+    }
+  }
+
+  await TransferHistoryMigration.updateOne(
+    { guildId: guild.id },
+    { $set: { backfilledAt: new Date(), scannedMessages: messages.length, importedEvents: events.length } },
+    { upsert: true }
+  );
+}
+
+async function recordTeamSigning({ guildId, playerId, team, signedBy }) {
+  const current = await TransferHistory.findOne({ guildId, playerId, endedAt: null }).sort({ startedAt: -1 });
+  if (current?.teamRoleId === team.roleId) return current;
+
+  if (current) {
+    current.endedAt = new Date();
+    await current.save();
+  }
+
+  return TransferHistory.create({
+    guildId,
+    playerId,
+    teamRoleId: team.roleId,
+    teamName: team.name || 'Unknown team',
+    signedBy: signedBy || null,
+    startedAt: new Date(),
+    endedAt: null,
+    source: 'live',
+  });
+}
+
+async function recordTeamRelease({ guildId, playerId, teamRoleId }) {
+  const current = await TransferHistory.findOne({ guildId, playerId, teamRoleId, endedAt: null }).sort({ startedAt: -1 });
+  if (!current) return null;
+  current.endedAt = new Date();
+  await current.save();
+  return current;
+}
+
+async function ensureCurrentTeamStint({ guildId, playerId, team }) {
+  const current = await TransferHistory.findOne({ guildId, playerId, endedAt: null }).sort({ startedAt: -1 });
+  if (current?.teamRoleId === team.roleId) return current;
+
+  if (current) {
+    current.endedAt = new Date();
+    await current.save();
+  }
+
+  return TransferHistory.create({
+    guildId,
+    playerId,
+    teamRoleId: team.roleId,
+    teamName: team.name || 'Unknown team',
+    signedBy: null,
+    startedAt: new Date(),
+    endedAt: null,
+    source: 'baseline',
+  });
+}
+
+module.exports = {
+  backfillFromDiscordLogs,
+  recordTeamSigning,
+  recordTeamRelease,
+  ensureCurrentTeamStint,
+};
