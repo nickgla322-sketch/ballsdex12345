@@ -31,8 +31,12 @@ async function buildLoanEmbed(loan, client, options = {}) {
   const guild = await client.guilds.fetch(loan.guildId).catch(() => null);
   const originRole = guild ? await guild.roles.fetch(loan.originTeamRoleId).catch(() => null) : null;
   const destinationRole = guild ? await guild.roles.fetch(loan.destinationTeamRoleId).catch(() => null) : null;
+  const originTeam = await Teams.findOne({ roleId: loan.originTeamRoleId }).lean();
+  const destinationTeam = await Teams.findOne({ roleId: loan.destinationTeamRoleId }).lean();
   const originLogo = originRole?.iconURL?.({ size: 128 }) || null;
   const destinationLogo = destinationRole?.iconURL?.({ size: 128 }) || null;
+  const originLabel = `${originTeam?.emoji || ''} ${loan.originTeamName}`.trim();
+  const destinationLabel = `${destinationTeam?.emoji || ''} ${loan.destinationTeamName}`.trim();
   const expiresUnix = loan.expiresAt ? Math.floor(new Date(loan.expiresAt).getTime() / 1000) : null;
   const embed = new EmbedBuilder()
     .setColor(loan.status === 'active' || loan.status === 'completed' ? 0x2ecc71 : loan.status === 'declined' || loan.status === 'expired' || loan.status === 'failed' ? 0xe74c3c : 0x3498db)
@@ -41,7 +45,7 @@ async function buildLoanEmbed(loan, client, options = {}) {
     .addFields(
       { name: 'Player', value: `<@${loan.playerId}>`, inline: true },
       { name: 'Duration', value: `${loan.durationWeeks} completed gameweek(s)`, inline: true },
-      { name: 'Loan route', value: `**${loan.originTeamName}** → **${loan.destinationTeamName}**`, inline: false },
+      { name: 'Loan route', value: `**${originLabel}** → **${destinationLabel}**`, inline: false },
       { name: 'Origin chairman', value: `<@${loan.initiatedBy}>`, inline: true },
       { name: 'Destination chairman', value: `<@${loan.destinationChairmanId}>`, inline: true },
       ...loanProgress(loan),
@@ -51,8 +55,8 @@ async function buildLoanEmbed(loan, client, options = {}) {
   if (expiresUnix && loan.status === 'pending') {
     embed.addFields({ name: 'Offer expires', value: `<t:${expiresUnix}:F> (<t:${expiresUnix}:R>)`, inline: false });
   }
-  if (originLogo) embed.setAuthor({ name: loan.originTeamName, iconURL: originLogo });
-  else embed.setAuthor({ name: loan.originTeamName });
+  if (originLogo) embed.setAuthor({ name: originLabel, iconURL: originLogo });
+  else embed.setAuthor({ name: originLabel });
   if (destinationLogo) embed.setThumbnail(destinationLogo);
   return embed;
 }
@@ -326,8 +330,8 @@ async function handleLoanButton(interaction, client) {
       await sendLoanStatusDMs(client, accepted, `Both parties accepted the loan for <@${accepted.playerId}>, but activation failed: ${result.message}. Contact league administration.`);
       return;
     }
-    await interaction.editReply({ embeds: [await buildLoanEmbed(accepted, client, { title: 'LOAN NOW ACTIVE', statusNote: `Both parties accepted. The loan is active for ${accepted.durationWeeks} completed gameweek(s).` })], components: [], allowedMentions: { parse: [] } });
-    await sendLoanStatusDMs(client, accepted, `The loan for <@${accepted.playerId}> from **${accepted.originTeamName}** to **${accepted.destinationTeamName}** has been accepted by both parties and is now active for ${accepted.durationWeeks} gameweek(s).`);
+    await interaction.editReply({ embeds: [await buildLoanEmbed(result.loan, client, { title: 'LOAN NOW ACTIVE', statusNote: `Both parties accepted. The loan is active for ${result.loan.durationWeeks} completed gameweek(s).` })], components: [], allowedMentions: { parse: [] } });
+    await sendLoanStatusDMs(client, result.loan, `The loan for <@${result.loan.playerId}> from **${result.loan.originTeamName}** to **${result.loan.destinationTeamName}** has been accepted by both parties and is now active for ${result.loan.durationWeeks} gameweek(s).`);
     return;
   }
 
