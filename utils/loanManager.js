@@ -8,7 +8,7 @@ const {
 const PlayerLoan = require('../models/playerLoan');
 const GameweekState = require('../models/gameweekState');
 const Teams = require('../models/teams');
-const { withRosterSlot } = require('./roster');
+const { withRosterSlot, getRosterCount } = require('./roster');
 const { recordTeamRelease, recordTeamSigning } = require('./transferHistory');
 
 const FREE_AGENT_ROLE_ID = '1374495332846669956';
@@ -217,6 +217,19 @@ async function activateLoan(loan, client) {
     }
     if (member.roles.cache.has(claimed.destinationTeamRoleId)) {
       throw new Error('The player already has the destination team role.');
+    }
+
+    // Both clubs must have at most 15 rostered players before the loan can activate.
+    // Active outgoing loans remain part of their original club's roster count.
+    const [originCount, destinationCount] = await Promise.all([
+      getRosterCount(guild, claimed.originTeamRoleId),
+      getRosterCount(guild, claimed.destinationTeamRoleId),
+    ]);
+    if (originCount > 15) {
+      throw new Error(`Loan failed: ${claimed.originTeamName} has the maximum number of players (${originCount}/16).`);
+    }
+    if (destinationCount > 15) {
+      throw new Error(`Loan failed: ${claimed.destinationTeamName} has the maximum number of players (${destinationCount}/16).`);
     }
 
     const allTeams = await Teams.find().lean();
@@ -466,6 +479,17 @@ async function completeGameweek(guild, actorId) {
     },
   }).sort({ activatedAt: 1 });
 
+  const progressedLoans = await PlayerLoan.find({
+    guildId: guild.id,
+    status: 'active',
+  }).sort({ activatedAt: 1 });
+
+  const progressed = progressedLoans.map(loan => ({
+    loan,
+    previousWeeks: Math.max(0, loan.startedGameweek + loan.durationWeeks - (currentGameweek - 1)),
+    remainingWeeks: Math.max(0, loan.startedGameweek + loan.durationWeeks - currentGameweek),
+  }));
+
   const returned = [];
   const failed = [];
   for (const loan of dueLoans) {
@@ -478,7 +502,7 @@ async function completeGameweek(guild, actorId) {
     }
   }
 
-  return { currentGameweek, returned, failed };
+  return { currentGameweek, progressed, returned, failed };
 }
 
 module.exports = {
