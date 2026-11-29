@@ -13,7 +13,7 @@ const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
 const PlayerLoan = require('../../models/playerLoan');
 const getGuildMembers = require('../../utils/getGuildMembers');
-const { LOAN_OFFER_LIFETIME_MS, loanButtons, buildLoanEmbed } = require('../../utils/loanManager');
+const { LOAN_OFFER_LIFETIME_MS, loanButtons, buildLoanEmbed, areLoansEnabled } = require('../../utils/loanManager');
 const LOANS_CHANNEL_ID = '1576704752396411091';
 
 const CHAIRMAN_ROLE_ID = '1374495155310297099';
@@ -48,6 +48,13 @@ module.exports = {
     if (!interaction.member.roles.cache.has(CHAIRMAN_ROLE_ID)) {
       return interaction.reply({
         content: 'Only team chairmen can use /loan.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    if (!(await areLoansEnabled(interaction.guild.id))) {
+      return interaction.reply({
+        content: 'Wait until loans are permitted, which is when all teams have played their matches for this gameweek.',
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -256,6 +263,10 @@ module.exports = {
       });
       if (duplicate) {
         return interaction.editReply({ content: 'That player already has a pending or active loan.', components: [] });
+      }
+
+      if (!(await areLoansEnabled(interaction.guild.id))) {
+        return interaction.editReply({ content: 'Wait until loans are permitted, which is when all teams have played their matches for this gameweek.', components: [] });
       }
 
       const loan = await PlayerLoan.create({
