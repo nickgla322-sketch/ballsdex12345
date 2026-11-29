@@ -28,13 +28,8 @@ function loanProgress(loan) {
 }
 
 async function buildLoanEmbed(loan, client, options = {}) {
-  const guild = await client.guilds.fetch(loan.guildId).catch(() => null);
-  const originRole = guild ? await guild.roles.fetch(loan.originTeamRoleId).catch(() => null) : null;
-  const destinationRole = guild ? await guild.roles.fetch(loan.destinationTeamRoleId).catch(() => null) : null;
   const originTeam = await Teams.findOne({ roleId: loan.originTeamRoleId }).lean();
   const destinationTeam = await Teams.findOne({ roleId: loan.destinationTeamRoleId }).lean();
-  const originLogo = originRole?.iconURL?.({ size: 128 }) || null;
-  const destinationLogo = destinationRole?.iconURL?.({ size: 128 }) || null;
   const originLabel = `${originTeam?.emoji || ''} ${loan.originTeamName}`.trim();
   const destinationLabel = `${destinationTeam?.emoji || ''} ${loan.destinationTeamName}`.trim();
   const expiresUnix = loan.expiresAt ? Math.floor(new Date(loan.expiresAt).getTime() / 1000) : null;
@@ -55,9 +50,7 @@ async function buildLoanEmbed(loan, client, options = {}) {
   if (expiresUnix && loan.status === 'pending') {
     embed.addFields({ name: 'Offer expires', value: `<t:${expiresUnix}:F> (<t:${expiresUnix}:R>)`, inline: false });
   }
-  if (originLogo) embed.setAuthor({ name: originLabel, iconURL: originLogo });
-  else embed.setAuthor({ name: originLabel });
-  if (destinationLogo) embed.setThumbnail(destinationLogo);
+  embed.setAuthor({ name: `${originLabel}  →  ${destinationLabel}` });
   return embed;
 }
 
