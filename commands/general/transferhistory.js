@@ -64,8 +64,13 @@ function makePage(records, page, pageCount, target, teamByRoleId) {
       };
     }
 
+    const previousTeam = record.previousTeamRoleId
+      ? teamByRoleId.get(record.previousTeamRoleId)
+      : null;
+    const previousTeamName = record.previousTeamName || previousTeam?.name;
     const lines = [
       `${baseline ? '**Tracking began:**' : '**Signed:**'} <t:${started}:f>`,
+      ...(previousTeamName ? [`**Transfer:** ${previousTeam?.emoji ? `${previousTeam.emoji} ` : ''}${previousTeamName} → ${emoji}${teamName}`] : []),
       ended ? `**Left:** <t:${ended}:f>` : '**Status:** Currently on this team',
       `**${baseline ? 'Time tracked' : 'Time at team'}:** ${duration}`,
       `**Signed by:** ${signedBy}`,
