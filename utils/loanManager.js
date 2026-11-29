@@ -32,10 +32,11 @@ function loanProgress(loan) {
   const chairmanDeclined = loan.status === 'declined' && loan.declinedBy === loan.destinationChairmanId;
   const playerMark = playerDeclined ? '❌' : loan.playerAccepted ? '✅' : '➖';
   const chairmanMark = chairmanDeclined ? '❌' : loan.chairmanAccepted ? '✅' : '➖';
-  return [
-    { name: 'Player approval', value: `${playerMark} <@${loan.playerId}> - ${playerDeclined ? 'Declined' : loan.playerAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
-    { name: 'Destination chairman', value: `${chairmanMark} <@${loan.destinationChairmanId}> - ${chairmanDeclined ? 'Declined' : loan.chairmanAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
-  ];
+  return [{
+    name: 'Approval progress',
+    value: `**Player:** ${playerMark} <@${loan.playerId}> - ${playerDeclined ? 'Declined' : loan.playerAccepted ? 'Accepted' : 'Waiting'}  |  **Destination chairman:** ${chairmanMark} <@${loan.destinationChairmanId}> - ${chairmanDeclined ? 'Declined' : loan.chairmanAccepted ? 'Accepted' : 'Waiting'}`,
+    inline: false,
+  }];
 }
 
 async function buildLoanEmbed(loan, client, options = {}) {
@@ -331,11 +332,11 @@ async function handleLoanButton(interaction, client) {
     const result = await activateLoan(accepted, client);
     if (!result.ok) {
       await interaction.editReply({ embeds: [await buildLoanEmbed(accepted, client, { title: 'LOAN ACTIVATION FAILED', statusNote: `${result.message} Please contact league administration.` })], components: [], allowedMentions: { parse: [] } });
-      await sendLoanStatusDMs(client, accepted, `Both parties accepted the loan for <@${accepted.playerId}>, but activation failed: ${result.message}. Contact league administration.`);
+      await sendLoanStatusDMs(client, accepted, `both clubs accepted the loan for <@${accepted.playerId}>, but activation failed: ${result.message}. Contact league administration.`);
       return;
     }
-    await interaction.editReply({ embeds: [await buildLoanEmbed(result.loan, client, { title: 'LOAN NOW ACTIVE', statusNote: `Both parties accepted. The loan is active for ${result.loan.durationWeeks} completed gameweek(s).` })], components: [], allowedMentions: { parse: [] } });
-    await sendLoanStatusDMs(client, result.loan, `The loan for <@${result.loan.playerId}> from **${result.loan.originTeamName}** to **${result.loan.destinationTeamName}** has been accepted by both parties and is now active for ${result.loan.durationWeeks} gameweek(s).`);
+    await interaction.editReply({ embeds: [await buildLoanEmbed(result.loan, client, { title: 'LOAN NOW ACTIVE', statusNote: `Both clubs have approved the loan. The loan is active for ${result.loan.durationWeeks} gameweek(s).` })], components: [], allowedMentions: { parse: [] } });
+    await sendLoanStatusDMs(client, result.loan, `The loan for <@${result.loan.playerId}> from **${result.loan.originTeamName}** to **${result.loan.destinationTeamName}** has been accepted by both clubs and is now active for ${result.loan.durationWeeks} gameweek(s).`);
     return;
   }
 
