@@ -25,36 +25,62 @@ function durationLabel(start, end) {
   return `${minutes}m`;
 }
 
-function makePage(records, page, pageCount, target) {
+function makePage(records, page, pageCount, target, teamByRoleId) {
   const pageSize = 8;
   const slice = records.slice(page * pageSize, (page + 1) * pageSize);
-  const description = slice.map((record, index) => {
+
+  const fields = slice.map((record, index) => {
     const number = page * pageSize + index + 1;
     const started = Math.floor(new Date(record.startedAt).getTime() / 1000);
-    const ended = record.endedAt ? Math.floor(new Date(record.endedAt).getTime() / 1000) : null;
+    const ended = record.endedAt
+      ? Math.floor(new Date(record.endedAt).getTime() / 1000)
+      : null;
     const duration = durationLabel(record.startedAt, record.endedAt);
     const signedBy = record.signedBy ? `<@${record.signedBy}>` : 'N/A';
-    const status = ended ? `Left: <t:${ended}:f>` : '**Currently on this team**';
     const baseline = record.source === 'baseline';
-    const startLabel = baseline ? 'Tracking began' : 'Signed';
-    const durationLabelText = baseline ? 'Time tracked' : 'Time at team';
-    const sourceNote = baseline
-      ? '\\n_This player was already on the team when tracking began; original signing date and signer are unavailable._'
-      : '';
-    return `**${number}. ${record.teamName || 'Unknown team'}**\\n${startLabel}: <t:${started}:f>\\n${status}\\n${durationLabelText}: **${duration}**\\nSigned by: ${signedBy}${sourceNote}`;
-  }).join('\\n\\n');
+    const team = teamByRoleId.get(record.teamRoleId);
+    const emoji = team?.emoji ? `${team.emoji} ` : '';
+    const teamName = record.teamName || team?.name || 'Unknown team';
+
+    const lines = [
+      `${baseline ? '**Tracking began:**' : '**Signed:**'} <t:${started}:f>`,
+      ended ? `**Left:** <t:${ended}:f>` : '**Status:** Currently on this team',
+      `**${baseline ? 'Time tracked' : 'Time at team'}:** ${duration}`,
+      `**Signed by:** ${signedBy}`,
+    ];
+
+    if (baseline) {
+      lines.push('_Already on this team when tracking began; original signing date and signer are unavailable._');
+    }
+
+    return {
+      name: `${number}. ${emoji}${teamName}`.slice(0, 256),
+      value: lines.join('\n').slice(0, 1024),
+      inline: false,
+    };
+  });
 
   const embed = new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle(`Transfer History • ${target.username}`)
-    .setDescription(description.slice(0, 4000))
+    .setDescription('Team-by-team signing and departure records, oldest first.')
+    .addFields(fields)
     .setFooter({ text: `Page ${page + 1}/${pageCount} • ${records.length} recorded team stints` })
     .setTimestamp();
 
   const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('transferhistory_prev').setLabel('Previous').setStyle(ButtonStyle.Secondary).setDisabled(page <= 0),
-    new ButtonBuilder().setCustomId('transferhistory_next').setLabel('Next').setStyle(ButtonStyle.Secondary).setDisabled(page >= pageCount - 1),
+    new ButtonBuilder()
+      .setCustomId('transferhistory_prev')
+      .setLabel('Previous')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(page <= 0),
+    new ButtonBuilder()
+      .setCustomId('transferhistory_next')
+      .setLabel('Next')
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(page >= pageCount - 1),
   );
+
   return { embed, row };
 }
 
@@ -101,7 +127,8 @@ module.exports = {
       const pageSize = 8;
       const pageCount = Math.ceil(records.length / pageSize);
       let page = 0;
-      const initial = makePage(records, page, pageCount, target);
+      const teamByRoleId = new Map(teams.map(team => [team.roleId, team]));
+      const initial = makePage(records, page, pageCount, target, teamByRoleId);
       const message = await interaction.editReply({
         embeds: [initial.embed],
         components: pageCount > 1 ? [initial.row] : [],
@@ -120,7 +147,7 @@ module.exports = {
         await button.deferUpdate();
         if (button.customId === 'transferhistory_prev') page = Math.max(0, page - 1);
         if (button.customId === 'transferhistory_next') page = Math.min(pageCount - 1, page + 1);
-        const updated = makePage(records, page, pageCount, target);
+        const updated = makePage(records, page, pageCount, target, teamByRoleId);
         await interaction.editReply({
           embeds: [updated.embed],
           components: [updated.row],
