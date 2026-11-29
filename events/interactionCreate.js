@@ -108,6 +108,19 @@ module.exports = {
 
     // Slash command handler
     if (interaction.isChatInputCommand()) {
+      // Acknowledge teaminfo before audit logging or other network requests.
+      // Discord requires the initial response within 3 seconds.
+      if (interaction.commandName === 'teaminfo') {
+        try {
+          await interaction.deferReply({
+            flags: require('discord.js').MessageFlags.Ephemeral,
+          });
+        } catch (error) {
+          console.error('Failed to acknowledge teaminfo interaction:', error);
+          return;
+        }
+      }
+
       const commandLogChannelId = '1374495867691597976';
       const subcommand = interaction.commandName === 'mod'
         ? interaction.options.getSubcommand(false)
