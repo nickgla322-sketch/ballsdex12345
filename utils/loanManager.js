@@ -3,6 +3,7 @@ const {
   ButtonBuilder,
   ButtonStyle,
   MessageFlags,
+  EmbedBuilder,
 } = require('discord.js');
 const PlayerLoan = require('../models/playerLoan');
 const GameweekState = require('../models/gameweekState');
@@ -14,6 +15,44 @@ const FREE_AGENT_ROLE_ID = '1374495332846669956';
 const LOAN_OFFER_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const LOANS_CHANNEL_ID = '1576704752396411091';
 const activatingLoans = new Set();
+
+function loanProgress(loan) {
+  const mark = accepted => accepted ? '✅' : '➖';
+  return [
+    { name: 'Player approval', value: `${mark(loan.playerAccepted)} <@${loan.playerId}> — ${loan.playerAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
+    { name: 'Destination chairman', value: `${mark(loan.chairmanAccepted)} <@${loan.destinationChairmanId}> — ${loan.chairmanAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
+  ];
+}
+
+async function buildLoanEmbed(loan, client, options = {}) {
+  const guild = await client.guilds.fetch(loan.guildId).catch(() => null);
+  const originRole = guild ? await guild.roles.fetch(loan.originTeamRoleId).catch(() => null) : null;
+  const destinationRole = guild ? await guild.roles.fetch(loan.destinationTeamRoleId).catch(() => null) : null;
+  const originLogo = originRole?.iconURL?.({ size: 128 }) || null;
+  const destinationLogo = destinationRole?.iconURL?.({ size: 128 }) || null;
+  const expiresUnix = loan.expiresAt ? Math.floor(new Date(loan.expiresAt).getTime() / 1000) : null;
+  const embed = new EmbedBuilder()
+    .setColor(loan.status === 'active' || loan.status === 'completed' ? 0x2ecc71 : loan.status === 'declined' || loan.status === 'expired' || loan.status === 'failed' ? 0xe74c3c : 0x3498db)
+    .setTitle(options.title || 'PLAYER LOAN')
+    .setDescription(options.description || 'Loan details and approval progress.')
+    .addFields(
+      { name: 'Player', value: `<@${loan.playerId}>`, inline: true },
+      { name: 'Duration', value: `${loan.durationWeeks} completed gameweek(s)`, inline: true },
+      { name: 'Loan route', value: `**${loan.originTeamName}** → **${loan.destinationTeamName}**`, inline: false },
+      { name: 'Origin chairman', value: `<@${loan.initiatedBy}>`, inline: true },
+      { name: 'Destination chairman', value: `<@${loan.destinationChairmanId}>`, inline: true },
+      ...loanProgress(loan),
+    )
+    .setFooter({ text: options.statusNote || (loan.status === 'pending' ? 'The player stays with the origin team until both approvals are received.' : `Loan status: ${loan.status.toUpperCase()}`) })
+    .setTimestamp(new Date());
+  if (expiresUnix && loan.status === 'pending') {
+    embed.addFields({ name: 'Offer expires', value: `<t:${expiresUnix}:F> (<t:${expiresUnix}:R>)`, inline: false });
+  }
+  if (originLogo) embed.setAuthor({ name: loan.originTeamName, iconURL: originLogo });
+  else embed.setAuthor({ name: loan.originTeamName });
+  if (destinationLogo) embed.setThumbnail(destinationLogo);
+  return embed;
+}
 
 function loanButtons(loanId) {
   return new ActionRowBuilder().addComponents(
@@ -90,10 +129,7 @@ async function expirePendingLoanOffers(client) {
     try {
       const channel = await client.channels.fetch(updated.loansChannelId || LOANS_CHANNEL_ID);
       const message = await channel.messages.fetch(updated.loansChannelMessageId);
-      await message.edit({
-        content: `${message.content}\\n\\n**EXPIRED:** This offer expired after 1 day. No team roles were changed.`,
-        allowedMentions: { parse: [] },
-      });
+      await message.edit({ embeds: [await buildLoanEmbed(updated, client, { title: 'LOAN OFFER EXPIRED', statusNote: 'This offer expired after 24 hours. No team roles were changed.' })], allowedMentions: { parse: [] } });
       await message.edit({ components: [] }).catch(() => {});
     } catch (error) {
       console.error(`Could not update expired loan offer ${updated._id}:`, error.message);
@@ -246,11 +282,7 @@ async function handleLoanButton(interaction, client) {
       { $set: { status: 'expired' } },
       { new: true }
     );
-    await interaction.update({
-      content: `${interaction.message.content}\\n\\n**EXPIRED:** This offer expired after 1 day. No team roles were changed.`,
-      components: [],
-      allowedMentions: { parse: [] },
-    });
+    await interaction.update({ embeds: [await buildLoanEmbed(expired || loan, client, { title: 'LOAN OFFER EXPIRED', statusNote: 'This offer expired after 24 hours. No team roles were changed.' })], components: [], allowedMentions: { parse: [] } });
     if (expired) await sendLoanStatusDMs(client, expired, `The loan offer for <@${expired.playerId}> between **${expired.originTeamName}** and **${expired.destinationTeamName}** has expired. No team roles were changed.`);
     return;
   }
@@ -269,11 +301,7 @@ async function handleLoanButton(interaction, client) {
     if (!declined) {
       return interaction.reply({ content: 'This loan offer has already been answered.', flags: MessageFlags.Ephemeral });
     }
-    await interaction.update({
-      content: `${interaction.message.content}\\n\\n**DECLINED** by <@${interaction.user.id}>. No team roles were changed.`,
-      components: [],
-      allowedMentions: { parse: [] },
-    });
+    await interaction.update({ embeds: [await buildLoanEmbed(declined, client, { title: 'LOAN OFFER DECLINED', statusNote: `Declined by <@${interaction.user.id}>. No team roles were changed.` })], components: [], allowedMentions: { parse: [] } });
     await sendLoanStatusDMs(client, declined, `The loan offer for <@${declined.playerId}> between **${declined.originTeamName}** and **${declined.destinationTeamName}** was declined by <@${interaction.user.id}>. No team roles were changed.`);
     return;
   }
@@ -291,28 +319,16 @@ async function handleLoanButton(interaction, client) {
     await interaction.deferUpdate();
     const result = await activateLoan(accepted, client);
     if (!result.ok) {
-      await interaction.editReply({
-        content: `${interaction.message.content}\\n\\n**ACTIVATION FAILED:** ${result.message} Please contact league administration.`,
-        components: [],
-        allowedMentions: { parse: [] },
-      });
+      await interaction.editReply({ embeds: [await buildLoanEmbed(accepted, client, { title: 'LOAN ACTIVATION FAILED', statusNote: `${result.message} Please contact league administration.` })], components: [], allowedMentions: { parse: [] } });
       await sendLoanStatusDMs(client, accepted, `Both parties accepted the loan for <@${accepted.playerId}>, but activation failed: ${result.message}. Contact league administration.`);
       return;
     }
-    await interaction.editReply({
-      content: `${interaction.message.content}\\n\\n**ACTIVE:** Both the player and destination chairman accepted. The loan is now active for ${accepted.durationWeeks} gameweek(s).`,
-      components: [],
-      allowedMentions: { parse: [] },
-    });
+    await interaction.editReply({ embeds: [await buildLoanEmbed(accepted, client, { title: 'LOAN NOW ACTIVE', statusNote: `Both parties accepted. The loan is active for ${accepted.durationWeeks} completed gameweek(s).` })], components: [], allowedMentions: { parse: [] } });
     await sendLoanStatusDMs(client, accepted, `The loan for <@${accepted.playerId}> from **${accepted.originTeamName}** to **${accepted.destinationTeamName}** has been accepted by both parties and is now active for ${accepted.durationWeeks} gameweek(s).`);
     return;
   }
 
-  await interaction.update({
-    content: `${interaction.message.content}\\n\\n**Responses:** Player: ${accepted.playerAccepted ? 'Accepted' : 'Pending'} | Destination chairman: ${accepted.chairmanAccepted ? 'Accepted' : 'Pending'}`,
-    components: [loanButtons(loanId)],
-    allowedMentions: { parse: [] },
-  });
+  await interaction.update({ embeds: [await buildLoanEmbed(accepted, client, { title: 'PLAYER LOAN OFFER' })], components: [loanButtons(loanId)], allowedMentions: { parse: [] } });
   await interaction.followUp({
     content: `Your acceptance has been recorded. Waiting for the ${field === 'playerAccepted' ? 'destination chairman' : 'player'} to respond.`,
     flags: MessageFlags.Ephemeral,
@@ -419,6 +435,7 @@ async function completeGameweek(guild, actorId) {
 module.exports = {
   LOAN_OFFER_LIFETIME_MS,
   loanButtons,
+  buildLoanEmbed,
   activateLoan,
   handleLoanButton,
   completeGameweek,
