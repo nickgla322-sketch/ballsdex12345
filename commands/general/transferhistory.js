@@ -26,7 +26,7 @@ function durationLabel(start, end) {
 }
 
 function makePage(records, page, pageCount, target, teamByRoleId) {
-  const pageSize = 8;
+  const pageSize = 5;
   const slice = records.slice(page * pageSize, (page + 1) * pageSize);
 
   const fields = slice.map((record, index) => {
@@ -146,7 +146,7 @@ module.exports = {
         });
       }
 
-      const pageSize = 8;
+      const pageSize = 5;
       const pageCount = Math.ceil(records.length / pageSize);
       let page = 0;
       const teamByRoleId = new Map(teams.map(team => [team.roleId, team]));
