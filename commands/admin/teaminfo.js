@@ -69,7 +69,7 @@ function createTeamMenu(teams, customId) {
   return new ActionRowBuilder().addComponents(menu);
 }
 
-function createPlayerList(membersWithRole, staff, loanedAway = []) {
+function createPlayerList(membersWithRole, staff, loanedAway = [], loanedIn = []) {
   const staffByUser = new Map();
 
   for (const member of staff) {
@@ -81,9 +81,11 @@ function createPlayerList(membersWithRole, staff, loanedAway = []) {
   }
 
   const lines = [];
+  const incomingLoanByPlayer = new Map(loanedIn.map(loan => [loan.playerId, loan]));
 
   for (const [id] of membersWithRole) {
     const positions = staffByUser.get(id) || [];
+    const incomingLoan = incomingLoanByPlayer.get(id);
 
     let label = '(Player)';
 
@@ -93,6 +95,10 @@ function createPlayerList(membersWithRole, staff, loanedAway = []) {
       label = '(Manager)';
     } else if (positions.includes('assistant')) {
       label = '(Assistant Manager)';
+    }
+
+    if (incomingLoan) {
+      label = `(Currently loaned from ${incomingLoan.originTeamName} for ${incomingLoan.durationWeeks} gameweek${incomingLoan.durationWeeks === 1 ? '' : 's'})`;
     }
 
     lines.push(`• <@${id}> ${label}`);
@@ -308,16 +314,12 @@ module.exports = {
           status: 'active',
         }).lean();
 
-        const playerList = createPlayerList(membersWithRole, staff, loanedAway);
+        const playerList = createPlayerList(membersWithRole, staff, loanedAway, loanedIn);
 
         const guildIcon = interaction.guild.iconURL({
           size: 256,
         });
 
-        const loanedInLines = loanedIn.map(loan =>
-          `• <@${loan.playerId}> (Currently loaned from ${loan.originTeamName} for ${loan.durationWeeks} gameweek${loan.durationWeeks === 1 ? '' : 's'})`
-        );
-        const combinedPlayerList = [playerList, ...loanedInLines].filter(Boolean).join('\\n');
         const rosterCount = membersWithRole.size + loanedAway.length;
 
         const embed = new EmbedBuilder()
