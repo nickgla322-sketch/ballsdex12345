@@ -81,9 +81,11 @@ async function updateLoanPublicMessage(client, loan, title, statusNote) {
 }
 
 async function disableLoans(client, guild, actorId) {
-  // Close the window first so no new offer can be accepted while cleanup runs.
+  // Close the window first so no new offer can be created or accepted.
   await setLoansEnabled(guild.id, false, actorId);
 
+  // Only pending offers are cancelled. Loans that were already activated remain
+  // active on their destination teams and continue their normal duration.
   const pending = await PlayerLoan.find({ guildId: guild.id, status: 'pending' });
   const expired = [];
   for (const loan of pending) {
@@ -103,37 +105,13 @@ async function disableLoans(client, guild, actorId) {
     await sendLoanStatusDMs(
       client,
       updated,
-      `The loan deadline has hit for the offer involving <@${updated.playerId}> between **${updated.originTeamName}** and **${updated.destinationTeamName}**. The offer is closed and cannot be accepted.`
+      `The loan deadline has hit for the offer involving <@${updated.playerId}> between **${updated.originTeamName}** and **${updated.destinationTeamName}**. The offer is closed and cannot be accepted. No team roles were changed.`
     );
   }
 
-  const active = await PlayerLoan.find({ guildId: guild.id, status: 'active' }).sort({ activatedAt: 1 });
-  const ended = [];
-  const failed = [];
-  for (const loan of active) {
-    try {
-      await returnLoan(loan, guild);
-      ended.push(loan);
-      await updateLoanPublicMessage(
-        client,
-        loan,
-        'LOAN ENDED - DEADLINE HIT',
-        'The loan window has closed. This loan has ended and the player has returned to the origin team.'
-      );
-      await sendLoanStatusDMs(
-        client,
-        loan,
-        `The loan deadline has hit. The loan for <@${loan.playerId}> has ended, and the player has returned to **${loan.originTeamName}** from **${loan.destinationTeamName}**.`
-      );
-    } catch (error) {
-      console.error(`Could not end loan ${loan._id} after deadline:`, error);
-      failed.push({ loan, reason: error.message });
-    }
-  }
-
-  return { expired, ended, failed };
+  const activeCount = await PlayerLoan.countDocuments({ guildId: guild.id, status: 'active' });
+  return { expired, activeCount };
 }
-
 async function buildLoanEmbed(loan, client, options = {}) {
   const originTeam = await Teams.findOne({ roleId: loan.originTeamRoleId }).lean();
   const destinationTeam = await Teams.findOne({ roleId: loan.destinationTeamRoleId }).lean();
