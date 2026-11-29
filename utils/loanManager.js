@@ -593,10 +593,8 @@ async function returnLoan(loan, guild) {
   if (!destinationRole || !originRole) {
     throw new Error('The origin or destination team role no longer exists.');
   }
-  if (!member.roles.cache.has(loan.destinationTeamRoleId)) {
-    throw new Error('The player is no longer on the loan destination team.');
-  }
-
+  // The loan remains authoritative even if the destination role was removed
+  // outside the protected commands. Re-add it before returning the player.
   const result = await withRosterSlot(
     guild,
     loan.originTeamRoleId,
