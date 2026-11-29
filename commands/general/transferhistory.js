@@ -49,14 +49,14 @@ function makePage(records, page, pageCount, target, teamByRoleId) {
       const originLabel = `${origin?.emoji ? `${origin.emoji} ` : ''}${record.originTeamName || origin?.name || 'Unknown team'}`;
       const destinationLabel = `${destination?.emoji ? `${destination.emoji} ` : ''}${record.destinationTeamName || destination?.name || teamName}`;
       const loanLines = [
-        `**Loan started:** <t:${started}:f>`,
-        `**From:** ${originLabel}`,
-        `**To:** ${destinationLabel}`,
-        `**Loan length:** ${record.durationWeeks || 0} gameweek(s)`,
-        `**Initiated by:** ${record.initiatedBy ? `<@${record.initiatedBy}>` : signedBy}`,
-        ended ? `**Returned:** <t:${ended}:f>` : '**Status:** Currently on loan',
+        `Loan started: <t:${started}:f>`,
+        `From: ${originLabel}`,
+        `To: ${destinationLabel}`,
+        `Loan length: ${record.durationWeeks || 0} gameweek(s)`,
+        `Initiated by: ${record.initiatedBy ? `<@${record.initiatedBy}>` : signedBy}`,
+        ended ? `Returned: <t:${ended}:f>` : 'Status: Currently on loan',
       ];
-      if (ended) loanLines.push(`**Time on loan:** ${duration}`);
+      if (ended) loanLines.push(`Time on loan: ${duration}`);
       return {
         name: `${number}. 🔁 LOAN: ${originLabel} → ${destinationLabel}`.slice(0, 256),
         value: loanLines.join('\n').slice(0, 1024),
@@ -65,10 +65,10 @@ function makePage(records, page, pageCount, target, teamByRoleId) {
     }
 
     const lines = [
-      `${baseline ? '**Tracking began:**' : '**Signed:**'} <t:${started}:f>`,
-      ended ? `**Left:** <t:${ended}:f>` : '**Status:** Currently on this team',
-      `**${baseline ? 'Time tracked' : 'Time at team'}:** ${duration}`,
-      `**Signed by:** ${signedBy}`,
+      `${baseline ? 'Tracking began:' : 'Signed:'} <t:${started}:f>`,
+      ended ? `**Left:** <t:${ended}:f>` : 'Status: Currently on this team',
+      `${baseline ? 'Time tracked' : 'Time at team'}: ${duration}`,
+      `Signed by: ${signedBy}`,
     ];
 
     if (baseline) {
