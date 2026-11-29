@@ -465,7 +465,7 @@ async function handleLoanButton(interaction, client) {
     if (!declined) {
       return interaction.reply({ content: 'This loan offer has already been answered.', flags: MessageFlags.Ephemeral });
     }
-    await interaction.update({ embeds: [await buildLoanEmbed(declined, client, { title: 'LOAN OFFER DECLINED', statusNote: `Declined by <@${interaction.user.id}>. No team roles were changed.` })], components: [], allowedMentions: { parse: [] } });
+    await interaction.update({ embeds: [await buildLoanEmbed(declined, client, { title: 'LOAN OFFER DECLINED', statusNote: `Declined by ${interaction.user.username}. No team roles were changed.` })], components: [], allowedMentions: { parse: [] } });
     await sendLoanStatusDMs(client, declined, `The loan offer for <@${declined.playerId}> between **${declined.originTeamName}** and **${declined.destinationTeamName}** was declined by <@${interaction.user.id}>. No team roles were changed.`);
     return;
   }
