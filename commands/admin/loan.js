@@ -11,6 +11,7 @@ const {
 
 const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
+const Divisions = require('../../models/divisions');
 const PlayerLoan = require('../../models/playerLoan');
 const getGuildMembers = require('../../utils/getGuildMembers');
 const { LOAN_OFFER_LIFETIME_MS, loanButtons, buildLoanEmbed, areLoansEnabled } = require('../../utils/loanManager');
@@ -145,44 +146,67 @@ module.exports = {
         return interaction.editReply({ content: 'That player is no longer on your team. Please run /loan again.', components: [] });
       }
 
-      const teams = await Teams.find({ roleId: { $ne: originTeam.roleId } }).sort({ name: 1 }).lean();
-      if (!teams.length) {
-        return interaction.editReply({ content: 'There are no other teams available for a loan.', components: [] });
-      }
-      if (teams.length > 25) {
-        return interaction.editReply({ content: 'There are too many destination teams to display in one menu.', components: [] });
-      }
+      // Choose the destination league first, then show only teams in that league.
+      const divisions = await Divisions.find().sort({ name: 1 }).lean();
+      if (!divisions.length) return interaction.editReply({ content: 'There are no leagues available for a destination loan.', components: [] });
+      if (divisions.length > 25) return interaction.editReply({ content: 'There are too many leagues to display in one menu.', components: [] });
+
+      const leagueMenu = new StringSelectMenuBuilder()
+        .setCustomId('loan_league_select')
+        .setPlaceholder('Choose the destination league')
+        .addOptions(divisions.map(division => {
+          const option = { label: division.name.slice(0, 100), value: division.name };
+          if (division.emoji) option.emoji = division.emoji;
+          return option;
+        }));
+
+      await interaction.editReply({
+        content: `Player selected: <@${playerId}>\nChoose the destination league:`,
+        components: [new ActionRowBuilder().addComponents(leagueMenu)],
+        allowedMentions: { parse: [] },
+      });
+
+      let leagueSelection;
+      try { leagueSelection = await awaitComponent(response, interaction.user.id, ComponentType.StringSelect); }
+      catch { return interaction.editReply({ content: 'No destination league selected. The loan was cancelled.', components: [] }); }
+      await leagueSelection.deferUpdate();
+
+      const selectedLeagueName = leagueSelection.values[0];
+      const selectedLeague = await Divisions.findOne({ name: selectedLeagueName }).lean();
+      if (!selectedLeague) return interaction.editReply({ content: 'That league is no longer available. Please run /loan again.', components: [] });
+
+      const teams = await Teams.find({ division: selectedLeague.name, roleId: { $ne: originTeam.roleId } }).sort({ name: 1 }).lean();
+      if (!teams.length) return interaction.editReply({ content: `There are no other teams in ${selectedLeague.emoji || ''} **${selectedLeague.name}** available for a loan.`, components: [] });
+      if (teams.length > 25) return interaction.editReply({ content: `There are too many teams in ${selectedLeague.name} to display in one menu.`, components: [] });
 
       const teamMenu = new StringSelectMenuBuilder()
         .setCustomId('loan_team_select')
-        .setPlaceholder('Choose the team receiving the loan')
-        .addOptions(teams.map(team => ({
-          label: team.name.slice(0, 100),
-          description: `Division: ${team.division || 'Unassigned'}`.slice(0, 100),
-          value: team.roleId,
-        })));
+        .setPlaceholder(`Choose a team in ${selectedLeague.name}`)
+        .addOptions(teams.map(team => {
+          const option = {
+            label: team.name.slice(0, 100),
+            description: `${selectedLeague.emoji || ''} ${selectedLeague.name}`.slice(0, 100),
+            value: team.roleId,
+          };
+          if (team.emoji) option.emoji = team.emoji;
+          return option;
+        }));
 
       await interaction.editReply({
-        content: `Player selected: <@${playerId}>\nChoose the destination team:`,
+        content: `Player selected: <@${playerId}>\nDestination league: ${selectedLeague.emoji || ''} **${selectedLeague.name}**\nChoose the destination team:`,
         components: [new ActionRowBuilder().addComponents(teamMenu)],
         allowedMentions: { parse: [] },
       });
 
       let teamSelection;
-      try {
-        teamSelection = await awaitComponent(response, interaction.user.id, ComponentType.StringSelect);
-      } catch {
-        return interaction.editReply({ content: 'No destination team selected. The loan was cancelled.', components: [] });
-      }
+      try { teamSelection = await awaitComponent(response, interaction.user.id, ComponentType.StringSelect); }
+      catch { return interaction.editReply({ content: 'No destination team selected. The loan was cancelled.', components: [] }); }
       await teamSelection.deferUpdate();
 
-      const destinationTeam = await Teams.findOne({
-        roleId: teamSelection.values[0],
-      });
+      const destinationTeam = await Teams.findOne({ roleId: teamSelection.values[0], division: selectedLeague.name });
       if (!destinationTeam || destinationTeam.roleId === originTeam.roleId) {
-        return interaction.editReply({ content: 'That destination team is no longer available. Please run /loan again.', components: [] });
+        return interaction.editReply({ content: 'That destination team is no longer available in the selected league. Please run /loan again.', components: [] });
       }
-
       const destinationChairman = await Staffs.findOne({
         teamRoleId: destinationTeam.roleId,
         position: 'chairman',
@@ -221,11 +245,10 @@ module.exports = {
           `From: **${originTeam.name}**\n` +
           `To: **${destinationTeam.name}**\n` +
           `Duration: **${durationWeeks} gameweek(s)**\n\n` +
-          `Are you sure you want to loan this player to **${destinationTeam.name}**? ` +
-          `The player will be ineligible to play for **${originTeam.name}** for ${durationWeeks} gameweek${durationWeeks === 1 ? '' : 's'}, ` +
-          `and will only be permitted to play for **${destinationTeam.name}** during that period. ` +
-          'A gameweek is counted only when an authorized administrator runs /gameweek complete.\n\n' +
-          '**This action cannot be undone manually.** The destination chairman and the player must both accept the offer before any team roles change.',
+          `Are you sure you want to loan this player to **${destinationTeam.emoji || ''} ${destinationTeam.name}**? ` +
+          `The player will be ineligible to play for your club for ${durationWeeks} gameweek${durationWeeks === 1 ? '' : 's'}, ` +
+          `and will only be allowed to play for **${destinationTeam.emoji || ''} ${destinationTeam.name}** during that period. ` +
+          'A gameweek is every week of games. There are usually around 2-3 games a week.\n\n' +          '**This action cannot be undone manually.** The destination chairman and the player must both accept the offer before any team roles change.',
         components: [confirmRow],
         allowedMentions: { parse: [] },
       });
