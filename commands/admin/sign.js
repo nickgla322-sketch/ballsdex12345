@@ -324,6 +324,12 @@ module.exports = {
           throw roleError;
         }
 
+        await recordTeamRelease({
+          guildId: interaction.guild.id,
+          playerId: player.id,
+          teamRoleId: team.roleId,
+        }).catch(error => console.error('Failed to record forced-signing removal:', error));
+
         const forcedEmbed = new EmbedBuilder()
           .setColor('#e74c3c')
           .setAuthor({
