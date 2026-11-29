@@ -12,7 +12,7 @@ const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
 const PlayerLoan = require('../../models/playerLoan');
 const getGuildMembers = require('../../utils/getGuildMembers');
-const { LOAN_OFFER_LIFETIME_MS } = require('../../utils/loanManager');
+const { LOAN_OFFER_LIFETIME_MS, loanButtons } = require('../../utils/loanManager');
 const LOANS_CHANNEL_ID = '1576704752396411091';
 
 const CHAIRMAN_ROLE_ID = '1374495155310297099';
@@ -288,21 +288,19 @@ module.exports = {
         `Duration: **${durationWeeks} completed gameweek(s)**\\n` +
         `Initiated by: <@${interaction.user.id}> (origin team chairman)\\n` +
         `Destination chairman: <@${currentDestinationChairman.userId}>\\n\\n` +
-        `**How to respond:** The player and destination chairman must each react to this message. React with 👍 to accept or 👎 to deny. Only those two users' reactions count.\\n` +
+        `**How to respond:** The player and destination chairman must each use the Accept Loan or Decline buttons below. Only those two users can respond.\\n` +
         `**Expires:** <t:${expiresUnix}:F> (<t:${expiresUnix}:R>). The offer expires in **1 day**.\\n` +
         `The player remains with **${originTeam.name}** unless and until both parties accept.`;
 
       let offerMessage;
       try {
-        offerMessage = await loanChannel.send({ content: offerContent, allowedMentions: { parse: [] } });
-        await offerMessage.react('👍');
-        await offerMessage.react('👎');
+        offerMessage = await loanChannel.send({ content: offerContent, components: [loanButtons(loan._id.toString())], allowedMentions: { parse: [] } });
         loan.loansChannelMessageId = offerMessage.id;
         loan.loansChannelId = LOANS_CHANNEL_ID;
         await loan.save();
 
-        const common = `Loan offer details:\\nPlayer: <@${playerId}>\\nFrom: **${originTeam.name}**\\nTo: **${destinationTeam.name}**\\nDuration: **${durationWeeks} completed gameweek(s)**\\nInitiated by: <@${interaction.user.id}>\\nExpires: <t:${expiresUnix}:F> (in 1 day).\\n\\nTo accept or deny, go to <#${LOANS_CHANNEL_ID}> and react to the offer with 👍 to accept or 👎 to deny.`;
-        const originDm = `You created a loan offer for <@${playerId}> to move from **${originTeam.name}** to **${destinationTeam.name}** for ${durationWeeks} completed gameweek(s).\\n\\nThe player and destination chairman have both been sent a DM explaining how to accept or deny the offer. The official offer is posted in <#${LOANS_CHANNEL_ID}> and expires in 1 day. You do not need to accept your own offer; only the player and destination chairman must react.\\n\\nOffer details:\\nPlayer: <@${playerId}>\\nFrom: **${originTeam.name}**\\nTo: **${destinationTeam.name}**\\nDuration: **${durationWeeks} completed gameweek(s)**\\nInitiated by: <@${interaction.user.id}>\\nExpires: <t:${expiresUnix}:F> (in 1 day).`;
+        const common = `Loan offer details:\\nPlayer: <@${playerId}>\\nFrom: **${originTeam.name}**\\nTo: **${destinationTeam.name}**\\nDuration: **${durationWeeks} completed gameweek(s)**\\nInitiated by: <@${interaction.user.id}>\\nExpires: <t:${expiresUnix}:F> (in 1 day).\\n\\nTo accept or deny, go to <#${LOANS_CHANNEL_ID}> and click **Accept Loan** or **Decline** on the offer post.`;
+        const originDm = `You created a loan offer for <@${playerId}> to move from **${originTeam.name}** to **${destinationTeam.name}** for ${durationWeeks} completed gameweek(s).\\n\\nThe player and destination chairman have both been sent a DM explaining how to accept or deny the offer. The official offer is posted in <#${LOANS_CHANNEL_ID}> and expires in 1 day. You do not need to accept your own offer; only the player and destination chairman can use the buttons.\\n\\nOffer details:\\nPlayer: <@${playerId}>\\nFrom: **${originTeam.name}**\\nTo: **${destinationTeam.name}**\\nDuration: **${durationWeeks} completed gameweek(s)**\\nInitiated by: <@${interaction.user.id}>\\nExpires: <t:${expiresUnix}:F> (in 1 day).`;
         const destinationDm = `Your team has received a player loan offer. As destination chairman, you must accept or deny it.\\n\\n${common}`;
         const playerDm = `You have been placed in a player loan offer deal. This is only a proposal; your team will not change unless both you and the destination chairman accept.\\n\\n${common}`;
 
@@ -322,7 +320,7 @@ module.exports = {
             content: offerContent + '\\n\\n**CANCELLED:** The offer could not be delivered to everyone involved. No team roles were changed.',
             allowedMentions: { parse: [] },
           }).catch(() => {});
-          await offerMessage.reactions.removeAll().catch(() => {});
+          await offerMessage.edit({ components: [] }).catch(() => {});
         }
         console.error('Could not publish or notify all loan parties:', deliveryError);
         return interaction.editReply({
@@ -332,7 +330,7 @@ module.exports = {
       }
 
       return interaction.editReply({
-        content: `Loan offer posted in <#${LOANS_CHANNEL_ID}> for <@${playerId}>: **${originTeam.name} → ${destinationTeam.name}**, ${durationWeeks} gameweek(s).\\n\\nThe player and destination chairman were sent instructions by DM. Both must react in the Loans channel within **1 day**. The offer expires <t:${expiresUnix}:R>.`,
+        content: `Loan offer posted in <#${LOANS_CHANNEL_ID}> for <@${playerId}>: **${originTeam.name} → ${destinationTeam.name}**, ${durationWeeks} gameweek(s).\\n\\nThe player and destination chairman were sent instructions by DM. Both must use the buttons in the Loans channel within **1 day**. The offer expires <t:${expiresUnix}:R>.`,
         components: [],
         allowedMentions: { parse: [] },
       });
