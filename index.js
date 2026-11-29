@@ -1,6 +1,6 @@
 // Railway redeploy trigger: latest bot updates.
 require('dotenv').config();
-const { Client, Collection, GatewayIntentBits, Partials, REST, Routes } = require('discord.js');
+const { Client, Collection, GatewayIntentBits, REST, Routes } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
 const { keepAlive } = require('./keep_alive');
@@ -18,10 +18,8 @@ keepAlive();
     intents: [
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildMembers,
-      GatewayIntentBits.GuildMessages,
-      GatewayIntentBits.GuildMessageReactions
-    ],
-    partials: [Partials.Message, Partials.Channel, Partials.Reaction]
+      GatewayIntentBits.GuildMessages
+    ]
   });
 
   client.commands = new Collection();
