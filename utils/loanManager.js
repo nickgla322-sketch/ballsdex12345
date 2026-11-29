@@ -222,8 +222,8 @@ async function activateLoan(loan, client) {
     // Both clubs must have at most 15 rostered players before the loan can activate.
     // Active outgoing loans remain part of their original club's roster count.
     const [originCount, destinationCount] = await Promise.all([
-      getRosterCount(guild, claimed.originTeamRoleId),
-      getRosterCount(guild, claimed.destinationTeamRoleId),
+      getRosterCount(guild, claimed.originTeamRoleId, claimed._id),
+      getRosterCount(guild, claimed.destinationTeamRoleId, claimed._id),
     ]);
     if (originCount > 15) {
       throw new Error(`Loan failed: ${claimed.originTeamName} has the maximum number of players (${originCount}/16).`);
