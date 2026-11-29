@@ -239,6 +239,14 @@ module.exports = {
       if (!refreshedPlayer || !refreshedPlayer.roles.cache.has(originTeam.roleId)) {
         return interaction.editReply({ content: 'The player is no longer on your team. No loan offer was sent.', components: [] });
       }
+      const playerStaff = await Staffs.findOne({ userId: playerId });
+      if (playerStaff) {
+        return interaction.editReply({ content: 'That user has a team staff position and cannot be loaned as a player.', components: [] });
+      }
+      const currentDestinationChairman = await Staffs.findOne({ teamRoleId: destinationTeam.roleId, position: 'chairman' });
+      if (!currentDestinationChairman) {
+        return interaction.editReply({ content: 'The destination team no longer has a chairman. No loan offer was sent.', components: [] });
+      }
       const duplicate = await PlayerLoan.findOne({
         guildId: interaction.guild.id,
         playerId,
@@ -257,7 +265,7 @@ module.exports = {
         destinationTeamRoleId: destinationTeam.roleId,
         destinationTeamName: destinationTeam.name,
         initiatedBy: interaction.user.id,
-        destinationChairmanId: destinationChairman.userId,
+        destinationChairmanId: currentDestinationChairman.userId,
         durationWeeks,
         expiresAt: new Date(Date.now() + LOAN_OFFER_LIFETIME_MS),
       });
@@ -274,20 +282,28 @@ module.exports = {
 
       let sentMessages = [];
       try {
-        for (const recipientId of new Set([playerId, destinationChairman.userId])) {
+        for (const recipientId of new Set([playerId, currentDestinationChairman.userId])) {
           const user = await client.users.fetch(recipientId);
           const message = await user.send({
             content: requestText,
             components: [loanButtons(loan._id.toString())],
             allowedMentions: { parse: [] },
           });
-          sentMessages.push(message);
+          sentMessages.push({ recipientId, message });
+          if (recipientId === playerId) {
+            loan.playerDmMessageId = message.id;
+            loan.playerDmChannelId = message.channelId;
+          } else {
+            loan.chairmanDmMessageId = message.id;
+            loan.chairmanDmChannelId = message.channelId;
+          }
         }
+        await loan.save();
       } catch (dmError) {
         loan.status = 'failed';
         await loan.save();
-        await Promise.all(sentMessages.map(message =>
-          message.edit({ content: 'This loan offer could not be delivered to all recipients, so it has been cancelled.', components: [] }).catch(() => {})
+        await Promise.all(sentMessages.map(item =>
+          item.message.edit({ content: 'This loan offer could not be delivered to all recipients, so it has been cancelled.', components: [] }).catch(() => {})
         ));
         console.error('Could not deliver player loan DMs:', dmError);
         return interaction.editReply({
@@ -299,7 +315,7 @@ module.exports = {
       return interaction.editReply({
         content:
           `Loan offer sent for <@${playerId}> to **${destinationTeam.name}** for **${durationWeeks} gameweek(s)**.\n\n` +
-          `The destination chairman (<@${destinationChairman.userId}>) and the player must both accept within 6 hours. ` +
+          `The destination chairman (<@${currentDestinationChairman.userId}>) and the player must both accept within 6 hours. ` +
           'The player will remain on your team until both approvals are received.',
         components: [],
         allowedMentions: { parse: [] },
