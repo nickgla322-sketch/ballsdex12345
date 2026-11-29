@@ -19,6 +19,7 @@ const playerLoanSchema = new mongoose.Schema({
   durationWeeks: { type: Number, required: true, min: 1, max: 4 },
   playerAccepted: { type: Boolean, default: false },
   chairmanAccepted: { type: Boolean, default: false },
+  declinedBy: { type: String, default: null },
   status: {
     type: String,
     enum: ['pending', 'activating', 'active', 'completed', 'declined', 'expired', 'failed'],
