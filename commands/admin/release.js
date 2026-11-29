@@ -12,6 +12,7 @@ const { ROSTER_MAX } = require('../../utils/roster');
 
 const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
+const { recordTeamRelease } = require('../../utils/transferHistory');
 
 const FREE_AGENT_ROLE_ID = '1374495332846669956';
 
@@ -269,6 +270,12 @@ module.exports = {
 
     // Count the release only after the role updates succeed.
     const newCooldownExpiry = recordRelease(actorId, player.id);
+
+    await recordTeamRelease({
+      guildId: interaction.guild.id,
+      playerId: player.id,
+      teamRoleId: team.roleId,
+    }).catch(error => console.error('Failed to record player release:', error));
 
     const embed = new EmbedBuilder()
       .setColor('#9b59b6')
