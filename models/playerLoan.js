@@ -30,6 +30,7 @@ const playerLoanSchema = new mongoose.Schema({
   activatedAt: { type: Date, default: null },
   startedGameweek: { type: Number, default: null },
   returnedAt: { type: Date, default: null },
+  cancelledBy: { type: String, default: null },
 }, { timestamps: true });
 
 playerLoanSchema.index(
