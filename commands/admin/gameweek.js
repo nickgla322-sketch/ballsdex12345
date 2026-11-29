@@ -34,7 +34,7 @@ module.exports = {
           subcommand.setName('enable').setDescription('Allow new loan offers and approvals')
         )
         .addSubcommand(subcommand =>
-          subcommand.setName('disable').setDescription('Close the loan deadline and end all loans')
+          subcommand.setName('disable').setDescription('Close the loan deadline and cancel pending offers')
         )
     )
     .addSubcommand(subcommand =>
@@ -67,16 +67,13 @@ module.exports = {
         const lines = [
           '**LOAN DEADLINE HIT - LOANS DISABLED**',
           `Pending offers closed: **${result.expired.length}**`,
-          `Active loans ended and players returned: **${result.ended.length}**`,
+          `Already-active loans left in place: **${result.activeCount}**`,
         ];
         if (result.expired.length) {
           lines.push('', '**Expired pending offers:**', ...result.expired.map(loan => `• <@${loan.playerId}>: ${loan.originTeamName} → ${loan.destinationTeamName}`));
         }
-        if (result.ended.length) {
-          lines.push('', '**Loans ended:**', ...result.ended.map(loan => `• <@${loan.playerId}> returned to **${loan.originTeamName}** from **${loan.destinationTeamName}**`));
-        }
-        if (result.failed.length) {
-          lines.push('', `**Could not end ${result.failed.length} active loan(s):**`, ...result.failed.map(item => `• <@${item.loan.playerId}>: ${item.reason}`));
+        if (result.activeCount) {
+          lines.push('', 'Already-activated loans are unaffected. Those players remain with their loan teams until their scheduled return.');
         }
         const chunks = splitMessages(lines);
         await interaction.editReply({ content: chunks.shift() || 'Loans disabled.', allowedMentions: { parse: [] } });
