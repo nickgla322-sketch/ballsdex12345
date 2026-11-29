@@ -13,8 +13,6 @@ const { recordTeamRelease, recordTeamSigning } = require('./transferHistory');
 const FREE_AGENT_ROLE_ID = '1374495332846669956';
 const LOAN_OFFER_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const LOANS_CHANNEL_ID = '1576704752396411091';
-const LOAN_ACCEPT_EMOJI = '👍';
-const LOAN_DECLINE_EMOJI = '👎';
 const activatingLoans = new Set();
 
 function loanButtons(loanId) {
@@ -77,88 +75,6 @@ async function sendLoanStatusDMs(client, loan, statusText) {
   }
 }
 
-async function handleLoanReaction(reaction, user, client) {
-  if (user.bot || reaction.message.channelId !== LOANS_CHANNEL_ID) return;
-  if (reaction.partial) await reaction.fetch();
-  if (reaction.message.partial) await reaction.message.fetch();
-  const loan = await PlayerLoan.findOne({
-    guildId: reaction.message.guildId,
-    loansChannelMessageId: reaction.message.id,
-    status: 'pending',
-  });
-  if (!loan) return;
-
-  if (Date.now() >= loan.expiresAt.getTime()) {
-    loan.status = 'expired';
-    await loan.save();
-    await reaction.message.edit({
-      content: `${reaction.message.content}\\n\\n**EXPIRED:** This offer expired after 1 day. No team roles were changed.`,
-      allowedMentions: { parse: [] },
-    }).catch(() => {});
-    await reaction.message.reactions.removeAll().catch(() => {});
-    await sendLoanStatusDMs(client, loan, `The loan offer for <@${loan.playerId}> between **${loan.originTeamName}** and **${loan.destinationTeamName}** has expired. No team roles were changed.`);
-    return;
-  }
-
-  const isPlayer = user.id === loan.playerId;
-  const isChairman = user.id === loan.destinationChairmanId;
-  if (!isPlayer && !isChairman) {
-    await reaction.users.remove(user.id).catch(() => {});
-    return;
-  }
-
-  const isAccept = reaction.emoji.name === LOAN_ACCEPT_EMOJI;
-  const isDecline = reaction.emoji.name === LOAN_DECLINE_EMOJI;
-  if (!isAccept && !isDecline) return;
-
-  if (isDecline) {
-    const declined = await PlayerLoan.findOneAndUpdate(
-      { _id: loan._id, status: 'pending' },
-      { $set: { status: 'declined' } },
-      { new: true }
-    );
-    if (!declined) return;
-    await reaction.message.edit({
-      content: `${reaction.message.content}\\n\\n**DECLINED** by <@${user.id}>. No team roles were changed.`,
-      allowedMentions: { parse: [] },
-    });
-    await reaction.message.reactions.removeAll().catch(() => {});
-    await sendLoanStatusDMs(client, declined, `The loan offer for <@${declined.playerId}> between **${declined.originTeamName}** and **${declined.destinationTeamName}** was declined by <@${user.id}>. No team roles were changed.`);
-    return;
-  }
-
-  const field = isPlayer ? 'playerAccepted' : 'chairmanAccepted';
-  await PlayerLoan.updateOne({ _id: loan._id, status: 'pending' }, { $set: { [field]: true } });
-  const updated = await PlayerLoan.findById(loan._id);
-  if (!updated || updated.status !== 'pending') return;
-
-  if (updated.playerAccepted && updated.chairmanAccepted) {
-    const result = await activateLoan(updated, client);
-    if (result.ok) {
-      await reaction.message.edit({
-        content: `${reaction.message.content}\\n\\n**ACTIVE:** Both required parties accepted. The loan is now active.`,
-        allowedMentions: { parse: [] },
-      });
-      await sendLoanStatusDMs(client, updated, `The loan for <@${updated.playerId}> from **${updated.originTeamName}** to **${updated.destinationTeamName}** has been accepted by both parties and is now ACTIVE for ${updated.durationWeeks} gameweek(s).`);
-    } else {
-      await reaction.message.edit({
-        content: `${reaction.message.content}\\n\\n**ACTIVATION FAILED:** ${result.message} Please contact league administration.`,
-        allowedMentions: { parse: [] },
-      });
-      await sendLoanStatusDMs(client, updated, `Both parties accepted the loan for <@${updated.playerId}>, but activation failed: ${result.message}. Contact league administration.`);
-    }
-    await reaction.message.reactions.removeAll().catch(() => {});
-    return;
-  }
-
-  await reaction.message.edit({
-    content: `${reaction.message.content}\\n\\n**Responses:** Player: ${updated.playerAccepted ? 'Accepted' : 'Pending'} | Destination chairman: ${updated.chairmanAccepted ? 'Accepted' : 'Pending'}`,
-    allowedMentions: { parse: [] },
-  });
-  await sendLoanStatusDMs(client, updated, `Loan offer status for <@${updated.playerId}>: ${updated.playerAccepted ? 'Player accepted.' : 'Player pending.'} ${updated.chairmanAccepted ? 'Destination chairman accepted.' : 'Destination chairman pending.'} Both must accept before the loan starts.`);
-}
-
-
 async function expirePendingLoanOffers(client) {
   const expired = await PlayerLoan.find({
     status: 'pending',
@@ -178,7 +94,7 @@ async function expirePendingLoanOffers(client) {
         content: `${message.content}\\n\\n**EXPIRED:** This offer expired after 1 day. No team roles were changed.`,
         allowedMentions: { parse: [] },
       });
-      await message.reactions.removeAll().catch(() => {});
+      await message.edit({ components: [] }).catch(() => {});
     } catch (error) {
       console.error(`Could not update expired loan offer ${updated._id}:`, error.message);
     }
@@ -307,27 +223,41 @@ async function handleLoanButton(interaction, client) {
   const loan = await PlayerLoan.findById(loanId);
 
   if (!loan) {
-    return interaction.reply({ content: 'This loan request could not be found.', flags: MessageFlags.Ephemeral });
+    return interaction.reply({ content: 'This loan offer could not be found.', flags: MessageFlags.Ephemeral });
   }
 
-  const expectedUserId = interaction.user.id === loan.playerId
-    ? loan.playerId
-    : interaction.user.id === loan.destinationChairmanId
-      ? loan.destinationChairmanId
-      : null;
+  if (interaction.channelId !== loan.loansChannelId || interaction.message.id !== loan.loansChannelMessageId) {
+    return interaction.reply({ content: 'These buttons are not attached to the official loan offer.', flags: MessageFlags.Ephemeral });
+  }
 
-  if (!expectedUserId) {
-    return interaction.reply({ content: 'You are not one of the people authorized to respond to this loan.', flags: MessageFlags.Ephemeral });
+  const isPlayer = interaction.user.id === loan.playerId;
+  const isDestinationChairman = interaction.user.id === loan.destinationChairmanId;
+  if (!isPlayer && !isDestinationChairman) {
+    return interaction.reply({ content: 'Only the player and destination chairman named in this offer can respond.', flags: MessageFlags.Ephemeral });
   }
 
   if (loan.status !== 'pending') {
-    return interaction.reply({ content: `This loan request is no longer pending (status: ${loan.status}).`, flags: MessageFlags.Ephemeral });
+    return interaction.reply({ content: `This loan offer is no longer pending (status: ${loan.status}).`, flags: MessageFlags.Ephemeral });
   }
 
   if (Date.now() >= loan.expiresAt.getTime()) {
-    loan.status = 'expired';
-    await loan.save();
-    return interaction.update({ content: 'This loan request expired after 1 day.', components: [] });
+    const expired = await PlayerLoan.findOneAndUpdate(
+      { _id: loan._id, status: 'pending' },
+      { $set: { status: 'expired' } },
+      { new: true }
+    );
+    await interaction.update({
+      content: `${interaction.message.content}\\n\\n**EXPIRED:** This offer expired after 1 day. No team roles were changed.`,
+      components: [],
+      allowedMentions: { parse: [] },
+    });
+    if (expired) await sendLoanStatusDMs(client, expired, `The loan offer for <@${expired.playerId}> between **${expired.originTeamName}** and **${expired.destinationTeamName}** has expired. No team roles were changed.`);
+    return;
+  }
+
+  const field = isPlayer ? 'playerAccepted' : 'chairmanAccepted';
+  if (loan[field]) {
+    return interaction.reply({ content: 'You have already accepted this loan offer.', flags: MessageFlags.Ephemeral });
   }
 
   if (action === 'loan_decline') {
@@ -337,51 +267,57 @@ async function handleLoanButton(interaction, client) {
       { new: true }
     );
     if (!declined) {
-      return interaction.reply({ content: 'This loan request has already been answered.', flags: MessageFlags.Ephemeral });
+      return interaction.reply({ content: 'This loan offer has already been answered.', flags: MessageFlags.Ephemeral });
     }
-    await interaction.update({ content: 'You declined this loan request. The loan will not go ahead.', components: [] });
-    await notifyLoanParties(client, declined, `Loan request for <@${declined.playerId}> was **DECLINED**. No team roles were changed.`, true);
+    await interaction.update({
+      content: `${interaction.message.content}\\n\\n**DECLINED** by <@${interaction.user.id}>. No team roles were changed.`,
+      components: [],
+      allowedMentions: { parse: [] },
+    });
+    await sendLoanStatusDMs(client, declined, `The loan offer for <@${declined.playerId}> between **${declined.originTeamName}** and **${declined.destinationTeamName}** was declined by <@${interaction.user.id}>. No team roles were changed.`);
     return;
   }
 
-  const field = interaction.user.id === loan.playerId ? 'playerAccepted' : 'chairmanAccepted';
-  await PlayerLoan.updateOne(
-    { _id: loan._id, status: 'pending' },
-    { $set: { [field]: true } }
+  const accepted = await PlayerLoan.findOneAndUpdate(
+    { _id: loan._id, status: 'pending', [field]: false },
+    { $set: { [field]: true } },
+    { new: true }
   );
-  const updated = await PlayerLoan.findById(loan._id);
-
-  if (!updated || updated.status !== 'pending') {
-    return interaction.update({ content: 'This loan request has already been processed.', components: [] });
+  if (!accepted) {
+    return interaction.reply({ content: 'Your response was already recorded, or this offer has been processed.', flags: MessageFlags.Ephemeral });
   }
 
-  if (updated.playerAccepted && updated.chairmanAccepted) {
+  if (accepted.playerAccepted && accepted.chairmanAccepted) {
     await interaction.deferUpdate();
-    const result = await activateLoan(updated, client);
+    const result = await activateLoan(accepted, client);
     if (!result.ok) {
-      await interaction.followUp({
-        content: `Both parties accepted, but the loan could not be activated: ${result.message} Please contact league administration.`,
-        flags: MessageFlags.Ephemeral,
+      await interaction.editReply({
+        content: `${interaction.message.content}\\n\\n**ACTIVATION FAILED:** ${result.message} Please contact league administration.`,
+        components: [],
+        allowedMentions: { parse: [] },
       });
+      await sendLoanStatusDMs(client, accepted, `Both parties accepted the loan for <@${accepted.playerId}>, but activation failed: ${result.message}. Contact league administration.`);
       return;
     }
     await interaction.editReply({
-      content: `Both parties accepted. The loan is now active for ${updated.durationWeeks} gameweek(s).`,
+      content: `${interaction.message.content}\\n\\n**ACTIVE:** Both the player and destination chairman accepted. The loan is now active for ${accepted.durationWeeks} gameweek(s).`,
       components: [],
+      allowedMentions: { parse: [] },
     });
+    await sendLoanStatusDMs(client, accepted, `The loan for <@${accepted.playerId}> from **${accepted.originTeamName}** to **${accepted.destinationTeamName}** has been accepted by both parties and is now active for ${accepted.durationWeeks} gameweek(s).`);
     return;
   }
 
   await interaction.update({
-    content: `You accepted the loan. Waiting for the ${field === 'playerAccepted' ? 'destination chairman' : 'player'} to accept.`,
-    components: [],
+    content: `${interaction.message.content}\\n\\n**Responses:** Player: ${accepted.playerAccepted ? 'Accepted' : 'Pending'} | Destination chairman: ${accepted.chairmanAccepted ? 'Accepted' : 'Pending'}`,
+    components: [loanButtons(loanId)],
+    allowedMentions: { parse: [] },
   });
-  await notifyLoanParties(
-    client,
-    updated,
-    `Loan request for <@${updated.playerId}>: ${updated.playerAccepted ? 'Player accepted' : 'Player has not accepted'}; ${updated.chairmanAccepted ? 'destination chairman accepted' : 'destination chairman has not accepted'}. Both must accept before the player moves.`,
-    false
-  );
+  await interaction.followUp({
+    content: `Your acceptance has been recorded. Waiting for the ${field === 'playerAccepted' ? 'destination chairman' : 'player'} to respond.`,
+    flags: MessageFlags.Ephemeral,
+  });
+  await sendLoanStatusDMs(client, accepted, `Loan offer status for <@${accepted.playerId}>: ${accepted.playerAccepted ? 'Player accepted.' : 'Player pending.'} ${accepted.chairmanAccepted ? 'Destination chairman accepted.' : 'Destination chairman pending.'} Both must accept before the loan starts.`);
 }
 
 async function returnLoan(loan, guild) {
@@ -486,6 +422,5 @@ module.exports = {
   activateLoan,
   handleLoanButton,
   completeGameweek,
-  handleLoanReaction,
   expirePendingLoanOffers,
 };
