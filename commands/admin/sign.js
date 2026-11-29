@@ -15,7 +15,7 @@ const { ROSTER_MAX, withRosterSlot } = require('../../utils/roster');
 
 const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
-const { recordTeamSigning } = require('../../utils/transferHistory');
+const { recordTeamSigning, recordTeamRelease } = require('../../utils/transferHistory');
 const TransferHistory = require('../../models/transferHistory');
 const PlayerLoan = require('../../models/playerLoan');
 
@@ -109,7 +109,7 @@ module.exports = {
     const activeLoan = await PlayerLoan.findOne({
       guildId: interaction.guild.id,
       playerId: player.id,
-      status: 'active',
+      status: { $in: ['active', 'activating'] },
     }).lean();
     if (activeLoan) {
       return interaction.reply({
