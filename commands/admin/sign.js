@@ -15,6 +15,7 @@ const { ROSTER_MAX, withRosterSlot } = require('../../utils/roster');
 
 const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
+const { recordTeamSigning } = require('../../utils/transferHistory');
 
 const FREE_AGENT_ROLE_ID = '1374495332846669956';
 
@@ -172,6 +173,13 @@ module.exports = {
     }
 
     const rosterCount = rosterResult.count;
+
+    await recordTeamSigning({
+      guildId: interaction.guild.id,
+      playerId: player.id,
+      team,
+      signedBy: interaction.user.id,
+    }).catch(error => console.error('Failed to record player signing:', error));
 
     const guild = interaction.guild;
     const teamLogoUrl = getTeamLogoUrl(team.emoji);
