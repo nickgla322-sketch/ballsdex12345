@@ -33,11 +33,18 @@ function loanProgress(loan) {
   const chairmanDeclined = loan.status === 'declined' && loan.declinedBy === loan.destinationChairmanId;
   const playerMark = playerDeclined ? '❌' : loan.playerAccepted ? '✅' : '➖';
   const chairmanMark = chairmanDeclined ? '❌' : loan.chairmanAccepted ? '✅' : '➖';
-  return [{
-    name: 'Approval progress',
-    value: `**Player:** ${playerMark} <@${loan.playerId}> - ${playerDeclined ? 'Declined' : loan.playerAccepted ? 'Accepted' : 'Waiting'}  |  **Destination chairman:** ${chairmanMark} <@${loan.destinationChairmanId}> - ${chairmanDeclined ? 'Declined' : loan.chairmanAccepted ? 'Accepted' : 'Waiting'}`,
-    inline: false,
-  }];
+  return [
+    {
+      name: 'Approval progress - Player',
+      value: `${playerMark} <@${loan.playerId}> - ${playerDeclined ? 'Declined' : loan.playerAccepted ? 'Accepted' : 'Waiting'}`,
+      inline: false,
+    },
+    {
+      name: 'Approval progress - Destination chairman',
+      value: `${chairmanMark} <@${loan.destinationChairmanId}> - ${chairmanDeclined ? 'Declined' : loan.chairmanAccepted ? 'Accepted' : 'Waiting'}`,
+      inline: false,
+    },
+  ];
 }
 
 
@@ -120,7 +127,7 @@ async function buildLoanEmbed(loan, client, options = {}) {
   const expiresUnix = loan.expiresAt ? Math.floor(new Date(loan.expiresAt).getTime() / 1000) : null;
   const embed = new EmbedBuilder()
     .setColor(loan.status === 'active' || loan.status === 'completed' ? 0x2ecc71 : loan.status === 'declined' || loan.status === 'expired' || loan.status === 'failed' ? 0xe74c3c : 0x3498db)
-    .setTitle(options.title || 'PLAYER LOAN')
+    .setTitle(options.title || `${originTeam?.name || loan.originTeamName} → ${destinationTeam?.name || loan.destinationTeamName}`.slice(0, 256))
     .setDescription(options.description || 'Loan details and approval progress.')
     .addFields(
       { name: 'Player', value: `<@${loan.playerId}>`, inline: true },
@@ -135,7 +142,9 @@ async function buildLoanEmbed(loan, client, options = {}) {
   if (expiresUnix && loan.status === 'pending') {
     embed.addFields({ name: 'Offer expires', value: `<t:${expiresUnix}:F> (<t:${expiresUnix}:R>)`, inline: false });
   }
-  embed.setAuthor({ name: `${originLabel}  →  ${destinationLabel}` });
+  // Keep the route in the embed title as plain club names; custom emoji mentions
+  // are not reliably rendered in embed author/title metadata.
+
   return embed;
 }
 
