@@ -55,10 +55,31 @@ module.exports = {
         );
       }
 
-      return interaction.editReply({
-        content: lines.join('\n'),
+      const chunks = [];
+      let currentChunk = '';
+      for (const line of lines) {
+        const next = currentChunk ? `${currentChunk}\\n${line}` : line;
+        if (next.length > 1900 && currentChunk) {
+          chunks.push(currentChunk);
+          currentChunk = line;
+        } else {
+          currentChunk = next;
+        }
+      }
+      if (currentChunk) chunks.push(currentChunk);
+
+      await interaction.editReply({
+        content: chunks.shift() || 'Gameweek completed.',
         allowedMentions: { parse: [] },
       });
+
+      for (const chunk of chunks) {
+        await interaction.followUp({
+          content: chunk,
+          allowedMentions: { parse: [] },
+          flags: MessageFlags.Ephemeral,
+        });
+      }
     } catch (error) {
       console.error('Gameweek completion failed:', error);
       return interaction.editReply({
