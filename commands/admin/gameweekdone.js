@@ -25,14 +25,24 @@ module.exports = {
       const lines = [
         `**Gameweek ${result.currentGameweek} marked as complete.**`,
         `Players returned to their original teams: **${result.returned.length}**`,
+        '',
+        '**Loan progress this gameweek:**',
       ];
 
-      if (result.returned.length) {
-        lines.push('', ...result.returned.map(loan =>
-          `• <@${loan.playerId}> returned to **${loan.originTeamName}** from **${loan.destinationTeamName}**.`
+      if (result.progressed.length) {
+        lines.push(...result.progressed.map(({ loan, previousWeeks, remainingWeeks }) =>
+          remainingWeeks === 0
+            ? `• <@${loan.playerId}> ${previousWeeks} → 0 gameweeks left (returning to ${loan.originTeamName})`
+            : `• <@${loan.playerId}> ${previousWeeks} → ${remainingWeeks} gameweek${remainingWeeks === 1 ? '' : 's'} left`
         ));
       } else {
-        lines.push('No loans reached their return date this gameweek.');
+        lines.push('No active loans progressed this gameweek.');
+      }
+
+      if (result.returned.length) {
+        lines.push('', '**Loans completed and players returned:**', ...result.returned.map(loan =>
+          `• <@${loan.playerId}> returned to **${loan.originTeamName}** from **${loan.destinationTeamName}**.`
+        ));
       }
 
       if (result.failed.length) {
