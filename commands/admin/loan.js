@@ -2,8 +2,6 @@ const {
   SlashCommandBuilder,
   ActionRowBuilder,
   StringSelectMenuBuilder,
-  ButtonBuilder,
-  ButtonStyle,
   ComponentType,
   MessageFlags,
 } = require('discord.js');
@@ -12,7 +10,8 @@ const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
 const PlayerLoan = require('../../models/playerLoan');
 const getGuildMembers = require('../../utils/getGuildMembers');
-const { LOAN_OFFER_LIFETIME_MS, loanButtons } = require('../../utils/loanManager');
+const { LOAN_OFFER_LIFETIME_MS } = require('../../utils/loanManager');
+const LOANS_CHANNEL_ID = '1576704752396411091';
 
 const CHAIRMAN_ROLE_ID = '1374495155310297099';
 const ACTIVE_STATUSES = ['pending', 'activating', 'active'];
@@ -270,53 +269,68 @@ module.exports = {
         expiresAt: new Date(Date.now() + LOAN_OFFER_LIFETIME_MS),
       });
 
-      const requestText =
-        `Loan request ${loan._id}\n` +
-        `A player loan has been proposed.\n\n` +
-        `Player: <@${playerId}>\n` +
-        `From: **${originTeam.name}**\n` +
-        `To: **${destinationTeam.name}**\n` +
-        `Duration: **${durationWeeks} gameweek(s)**\n\n` +
-        'Both you and the other recipient must accept before the player changes teams. ' +
-        'This request expires in **6 hours**.';
 
-      let sentMessages = [];
-      try {
-        for (const recipientId of new Set([playerId, currentDestinationChairman.userId])) {
-          const user = await client.users.fetch(recipientId);
-          const message = await user.send({
-            content: requestText,
-            components: [loanButtons(loan._id.toString())],
-            allowedMentions: { parse: [] },
-          });
-          sentMessages.push({ recipientId, message });
-          if (recipientId === playerId) {
-            loan.playerDmMessageId = message.id;
-            loan.playerDmChannelId = message.channelId;
-          } else {
-            loan.chairmanDmMessageId = message.id;
-            loan.chairmanDmChannelId = message.channelId;
-          }
-        }
-        await loan.save();
-      } catch (dmError) {
+      const expiresUnix = Math.floor(loan.expiresAt.getTime() / 1000);
+      const loanChannel = await client.channels.fetch(LOANS_CHANNEL_ID);
+      if (!loanChannel?.isTextBased() || !loanChannel.send) {
         loan.status = 'failed';
         await loan.save();
-        await Promise.all(sentMessages.map(item =>
-          item.message.edit({ content: 'This loan offer could not be delivered to all recipients, so it has been cancelled.', components: [] }).catch(() => {})
-        ));
-        console.error('Could not deliver player loan DMs:', dmError);
+        return interaction.editReply({ content: 'The Loans channel could not be accessed. No loan offer was sent.', components: [] });
+      }
+
+      const offerContent =
+        `## PLAYER LOAN OFFER\\n` +
+        `Player: <@${playerId}>\\n` +
+        `From: **${originTeam.name}**\\n` +
+        `To: **${destinationTeam.name}**\\n` +
+        `Duration: **${durationWeeks} completed gameweek(s)**\\n` +
+        `Initiated by: <@${interaction.user.id}> (origin team chairman)\\n` +
+        `Destination chairman: <@${currentDestinationChairman.userId}>\\n\\n` +
+        `**How to respond:** The player and destination chairman must each react to this message. React with 👍 to accept or 👎 to deny. Only those two users' reactions count.\\n` +
+        `**Expires:** <t:${expiresUnix}:F> (<t:${expiresUnix}:R>). The offer expires in **1 day**.\\n` +
+        `The player remains with **${originTeam.name}** unless and until both parties accept.`;
+
+      let offerMessage;
+      try {
+        offerMessage = await loanChannel.send({ content: offerContent, allowedMentions: { parse: [] } });
+        await offerMessage.react('👍');
+        await offerMessage.react('👎');
+        loan.loansChannelMessageId = offerMessage.id;
+        loan.loansChannelId = LOANS_CHANNEL_ID;
+        await loan.save();
+
+        const common = `Loan offer details:\\nPlayer: <@${playerId}>\\nFrom: **${originTeam.name}**\\nTo: **${destinationTeam.name}**\\nDuration: **${durationWeeks} completed gameweek(s)**\\nInitiated by: <@${interaction.user.id}>\\nExpires: <t:${expiresUnix}:F> (in 1 day).\\n\\nTo accept or deny, go to <#${LOANS_CHANNEL_ID}> and react to the offer with 👍 to accept or 👎 to deny.`;
+        const originDm = `You created a loan offer for <@${playerId}> to move from **${originTeam.name}** to **${destinationTeam.name}** for ${durationWeeks} completed gameweek(s).\\n\\nThe player and destination chairman have both been sent a DM explaining how to respond. The offer is posted in <#${LOANS_CHANNEL_ID}> and expires in 1 day. You do not need to accept your own offer.\\n\\n${common}`;
+        const destinationDm = `Your team has received a player loan offer. As destination chairman, you must accept or deny it.\\n\\n${common}`;
+        const playerDm = `You have been placed in a player loan offer deal. This is only a proposal; your team will not change unless both you and the destination chairman accept.\\n\\n${common}`;
+
+        const originUser = await client.users.fetch(interaction.user.id);
+        const playerUser = await client.users.fetch(playerId);
+        const destinationUser = await client.users.fetch(currentDestinationChairman.userId);
+        await Promise.all([
+          originUser.send({ content: originDm, allowedMentions: { parse: [] } }),
+          playerUser.send({ content: playerDm, allowedMentions: { parse: [] } }),
+          destinationUser.send({ content: destinationDm, allowedMentions: { parse: [] } }),
+        ]);
+      } catch (deliveryError) {
+        loan.status = 'failed';
+        await loan.save();
+        if (offerMessage) {
+          await offerMessage.edit({
+            content: offerContent + '\\n\\n**CANCELLED:** The offer could not be delivered to everyone involved. No team roles were changed.',
+            allowedMentions: { parse: [] },
+          }).catch(() => {});
+          await offerMessage.reactions.removeAll().catch(() => {});
+        }
+        console.error('Could not publish or notify all loan parties:', deliveryError);
         return interaction.editReply({
-          content: 'The loan offer could not be delivered to both the player and the destination chairman. Make sure both users can receive DMs. No team roles were changed.',
+          content: 'The loan offer could not be posted or all three DMs could not be delivered. The offer was cancelled and no team roles were changed. Make sure everyone can receive DMs.',
           components: [],
         });
       }
 
       return interaction.editReply({
-        content:
-          `Loan offer sent for <@${playerId}> to **${destinationTeam.name}** for **${durationWeeks} gameweek(s)**.\n\n` +
-          `The destination chairman (<@${currentDestinationChairman.userId}>) and the player must both accept within 6 hours. ` +
-          'The player will remain on your team until both approvals are received.',
+        content: `Loan offer posted in <#${LOANS_CHANNEL_ID}> for <@${playerId}>: **${originTeam.name} → ${destinationTeam.name}**, ${durationWeeks} gameweek(s).\\n\\nThe player and destination chairman were sent instructions by DM. Both must react in the Loans channel within **1 day**. The offer expires <t:${expiresUnix}:R>.`,
         components: [],
         allowedMentions: { parse: [] },
       });
