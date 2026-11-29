@@ -15,7 +15,7 @@ const { ROSTER_MAX, withRosterSlot } = require('../../utils/roster');
 
 const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
-const { recordTeamSigning } = require('../../utils/transferHistory');
+const { recordTeamSigning, backfillFromDiscordLogs } = require('../../utils/transferHistory');
 
 const FREE_AGENT_ROLE_ID = '1374495332846669956';
 
@@ -173,6 +173,12 @@ module.exports = {
     }
 
     const rosterCount = rosterResult.count;
+
+    // Import older release/signing logs before recording this signing so a
+    // transfer is still recognized even if the release predates DB tracking.
+    await backfillFromDiscordLogs(interaction.guild, client).catch(error => {
+      console.error('Failed to backfill transfer history before signing:', error);
+    });
 
     await recordTeamSigning({
       guildId: interaction.guild.id,
