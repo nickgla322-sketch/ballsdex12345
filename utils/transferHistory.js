@@ -77,6 +77,7 @@ async function backfillFromDiscordLogs(guild, client) {
   // records so rerunning the migration cannot duplicate those records.
   await TransferHistory.deleteMany({ guildId: guild.id, source: 'discord_log' });
   const openByPlayer = new Map();
+  const lastStintByPlayer = new Map();
   for (const event of events) {
     const open = openByPlayer.get(event.playerId);
     if (event.type === 'sign') {
@@ -86,10 +87,14 @@ async function backfillFromDiscordLogs(guild, client) {
           { $set: { endedAt: event.at } }
         );
       }
+      const previous = lastStintByPlayer.get(event.playerId);
+      const isTransfer = previous && previous.teamRoleId !== event.teamRoleId;
       const record = await TransferHistory.create({
         guildId: guild.id,
         playerId: event.playerId,
         teamRoleId: event.teamRoleId,
+        previousTeamRoleId: isTransfer ? previous.teamRoleId : null,
+        previousTeamName: isTransfer ? previous.teamName : null,
         teamName: event.teamName || 'Unknown team',
         signedBy: event.signedBy || null,
         startedAt: event.at,
@@ -97,6 +102,7 @@ async function backfillFromDiscordLogs(guild, client) {
         source: 'discord_log',
       });
       openByPlayer.set(event.playerId, record);
+      lastStintByPlayer.set(event.playerId, { teamRoleId: event.teamRoleId, teamName: record.teamName });
     } else if (event.type === 'release') {
       const matching = open && open.teamRoleId === event.teamRoleId ? open : null;
       if (matching) {
@@ -105,6 +111,7 @@ async function backfillFromDiscordLogs(guild, client) {
           { $set: { endedAt: event.at } }
         );
         openByPlayer.delete(event.playerId);
+        lastStintByPlayer.set(event.playerId, { teamRoleId: matching.teamRoleId, teamName: matching.teamName });
       }
     }
   }
@@ -125,10 +132,21 @@ async function recordTeamSigning({ guildId, playerId, team, signedBy }) {
     await current.save();
   }
 
+  // Link this signing to the most recent previous club, with no time limit.
+  const previous = await TransferHistory.findOne({
+    guildId,
+    playerId,
+    eventType: 'team',
+    endedAt: { $ne: null },
+  }).sort({ endedAt: -1, startedAt: -1 }).lean();
+  const isTransfer = previous && previous.teamRoleId !== team.roleId;
+
   return TransferHistory.create({
     guildId,
     playerId,
     teamRoleId: team.roleId,
+    previousTeamRoleId: isTransfer ? previous.teamRoleId : null,
+    previousTeamName: isTransfer ? previous.teamName : null,
     teamName: team.name || 'Unknown team',
     signedBy: signedBy || null,
     startedAt: new Date(),
