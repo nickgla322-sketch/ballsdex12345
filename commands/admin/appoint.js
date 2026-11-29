@@ -354,7 +354,7 @@ module.exports = {
                     playerId: user.id,
                     team,
                     signedBy: interaction.user.id,
-                  });
+                  }).catch(error => console.error('Failed to record appointed player in transfer history:', error));
                 }
               } catch (operationError) {
                 if (hadFreeAgentRole && !member.roles.cache.has(FREE_AGENT_ROLE_ID)) {
