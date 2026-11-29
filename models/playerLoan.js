@@ -22,7 +22,7 @@ const playerLoanSchema = new mongoose.Schema({
   declinedBy: { type: String, default: null },
   status: {
     type: String,
-    enum: ['pending', 'activating', 'active', 'completed', 'declined', 'expired', 'failed'],
+    enum: ['pending', 'activating', 'active', 'completed', 'cancelled', 'declined', 'expired', 'failed'],
     default: 'pending',
     index: true,
   },
