@@ -43,7 +43,11 @@ async function notifyLoanParties(client, loan, content, disableButtons = false) 
       if (message) {
         await message.edit({
           content,
-          components: disableButtons ? [] : [loanButtons(loan._id.toString())],
+          components: (disableButtons ||
+            (userId === loan.playerId && loan.playerAccepted) ||
+            (userId === loan.destinationChairmanId && loan.chairmanAccepted))
+            ? []
+            : [loanButtons(loan._id.toString())],
           allowedMentions: { parse: [] },
         }).catch(() => {});
       }
@@ -82,6 +86,9 @@ async function activateLoan(loan, client) {
     if (!member.roles.cache.has(claimed.originTeamRoleId)) {
       throw new Error('The player is no longer on the original team.');
     }
+    if (member.roles.cache.has(claimed.destinationTeamRoleId)) {
+      throw new Error('The player already has the destination team role.');
+    }
 
     const allTeams = await Teams.find().lean();
     const otherTeam = allTeams.find(team =>
@@ -116,7 +123,6 @@ async function activateLoan(loan, client) {
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
 
-    const originTeam = await Teams.findOne({ roleId: claimed.originTeamRoleId });
     const destinationTeam = await Teams.findOne({ roleId: claimed.destinationTeamRoleId });
     await recordTeamRelease({
       guildId: claimed.guildId,
