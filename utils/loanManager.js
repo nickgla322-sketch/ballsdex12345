@@ -158,6 +158,34 @@ async function handleLoanReaction(reaction, user, client) {
   await sendLoanStatusDMs(client, updated, `Loan offer status for <@${updated.playerId}>: ${updated.playerAccepted ? 'Player accepted.' : 'Player pending.'} ${updated.chairmanAccepted ? 'Destination chairman accepted.' : 'Destination chairman pending.'} Both must accept before the loan starts.`);
 }
 
+
+async function expirePendingLoanOffers(client) {
+  const expired = await PlayerLoan.find({
+    status: 'pending',
+    expiresAt: { $lte: new Date() },
+  });
+  for (const loan of expired) {
+    const updated = await PlayerLoan.findOneAndUpdate(
+      { _id: loan._id, status: 'pending', expiresAt: { $lte: new Date() } },
+      { $set: { status: 'expired' } },
+      { new: true }
+    );
+    if (!updated) continue;
+    try {
+      const channel = await client.channels.fetch(updated.loansChannelId || LOANS_CHANNEL_ID);
+      const message = await channel.messages.fetch(updated.loansChannelMessageId);
+      await message.edit({
+        content: `${message.content}\\n\\n**EXPIRED:** This offer expired after 1 day. No team roles were changed.`,
+        allowedMentions: { parse: [] },
+      });
+      await message.reactions.removeAll().catch(() => {});
+    } catch (error) {
+      console.error(`Could not update expired loan offer ${updated._id}:`, error.message);
+    }
+    await sendLoanStatusDMs(client, updated, `The loan offer for <@${updated.playerId}> between **${updated.originTeamName}** and **${updated.destinationTeamName}** has expired after 1 day. No team roles were changed.`);
+  }
+}
+
 async function activateLoan(loan, client) {
   const id = loan._id.toString();
   let movedMember = null;
@@ -459,4 +487,5 @@ module.exports = {
   handleLoanButton,
   completeGameweek,
   handleLoanReaction,
+  expirePendingLoanOffers,
 };
