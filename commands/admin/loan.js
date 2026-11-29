@@ -224,7 +224,7 @@ module.exports = {
           `Are you sure you want to loan this player to **${destinationTeam.name}**? ` +
           `The player will be ineligible to play for **${originTeam.name}** for ${durationWeeks} gameweek${durationWeeks === 1 ? '' : 's'}, ` +
           `and will only be permitted to play for **${destinationTeam.name}** during that period. ` +
-          'A gameweek is counted only when an authorized administrator runs /gameweekdone.\n\n' +
+          'A gameweek is counted only when an authorized administrator runs /gameweek complete.\n\n' +
           '**This action cannot be undone manually.** The destination chairman and the player must both accept the offer before any team roles change.',
         components: [confirmRow],
         allowedMentions: { parse: [] },
