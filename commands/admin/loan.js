@@ -34,7 +34,7 @@ module.exports = {
     .addIntegerOption(option =>
       option
         .setName('gameweeks')
-        .setDescription('How many completed gameweeks the loan will last')
+        .setDescription('How many gameweeks the loan will last')
         .setRequired(true)
         .addChoices(
           { name: '1 gameweek', value: 1 },
@@ -215,7 +215,7 @@ module.exports = {
           `To: **${destinationTeam.name}**\n` +
           `Duration: **${durationWeeks} gameweek(s)**\n\n` +
           `Are you sure you want to loan this player to **${destinationTeam.name}**? ` +
-          `The player will be ineligible to play for **${originTeam.name}** for ${durationWeeks} completed gameweek(s), ` +
+          `The player will be ineligible to play for **${originTeam.name}** for ${durationWeeks} gameweek${durationWeeks === 1 ? '' : 's'}, ` +
           `and will only be permitted to play for **${destinationTeam.name}** during that period. ` +
           'A gameweek is counted only when an authorized administrator runs /gameweekdone.\n\n' +
           '**This action cannot be undone manually.** The destination chairman and the player must both accept the offer before any team roles change.',
@@ -283,7 +283,7 @@ module.exports = {
 
       const offerEmbed = await buildLoanEmbed(loan, client, {
         title: 'PLAYER LOAN OFFER',
-        description: 'A player loan has been proposed. Both required parties must approve before the player changes teams.',
+        description: 'A player loan has been proposed. The player and destination chairman must both approve before the player changes teams. Only people involved in this loan offer can respond.',
       });
 
       let offerMessage;
@@ -319,9 +319,9 @@ module.exports = {
           }).catch(() => {});
           await offerMessage.edit({ components: [] }).catch(() => {});
         }
-        console.error('Could not publish or notify all loan parties:', deliveryError);
+        console.error('Could not publish or notify all people involved in the loan:', deliveryError);
         return interaction.editReply({
-          content: 'The loan offer could not be posted or all three DMs could not be delivered. The offer was cancelled and no team roles were changed. Make sure everyone can receive DMs.',
+          content: 'The loan offer could not be posted or all required DMs could not be delivered. The offer was cancelled and no team roles were changed. Make sure everyone can receive DMs.',
           components: [],
         });
       }
