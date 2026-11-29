@@ -307,6 +307,32 @@ async function activateLoan(loan, client) {
       throw new Error('The player already has the destination team role.');
     }
 
+    // Pending offers do not count toward the loan limits. This loan has already
+    // moved to "activating", so count active/activating loans and exclude itself.
+    // Counting "activating" also reserves capacity while another approval is processing.
+    const loanLimitStatuses = { $in: ['active', 'activating'] };
+    const [incomingLoans, outgoingLoans] = await Promise.all([
+      PlayerLoan.countDocuments({
+        guildId: claimed.guildId,
+        destinationTeamRoleId: claimed.destinationTeamRoleId,
+        status: loanLimitStatuses,
+        _id: { $ne: claimed._id },
+      }),
+      PlayerLoan.countDocuments({
+        guildId: claimed.guildId,
+        originTeamRoleId: claimed.originTeamRoleId,
+        status: loanLimitStatuses,
+        _id: { $ne: claimed._id },
+      }),
+    ]);
+
+    if (incomingLoans >= 3) {
+      throw new Error(`Loan limit reached: ${claimed.destinationTeamName} already has 3 loaned-in players. This loan cannot be activated.`);
+    }
+    if (outgoingLoans >= 3) {
+      throw new Error(`Loan limit reached: ${claimed.originTeamName} already has 3 players loaned out. This loan cannot be activated.`);
+    }
+
     // Both clubs must have at most 15 rostered players before the loan can activate.
     // Active outgoing loans remain part of their original club's roster count.
     const [originCount, destinationCount] = await Promise.all([
