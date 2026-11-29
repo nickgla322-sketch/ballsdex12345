@@ -327,6 +327,28 @@ module.exports = {
         loan.loansChannelId = LOANS_CHANNEL_ID;
         await loan.save();
 
+        // Post a separate, explicit ping beneath the embed so all three people
+        // involved are notified in the Loans channel without changing the embed.
+        const loanPartyIds = [...new Set([
+          playerId,
+          currentDestinationChairman.userId,
+          interaction.user.id,
+        ])];
+        try {
+          await loanChannel.send({
+            content:
+              `**Loan offer awaiting responses**\n` +
+              `Player: <@${playerId}>\n` +
+              `Destination chairman: <@${currentDestinationChairman.userId}>\n` +
+              `Chairman who created the offer: <@${interaction.user.id}>\n\n` +
+              'Please check the loan offer embed above.',
+            allowedMentions: { users: loanPartyIds },
+          });
+        } catch (pingError) {
+          // A ping failure must not cancel an otherwise successfully published offer.
+          console.error('Could not send loan party ping in the Loans channel:', pingError);
+        }
+
         const commonEmbed = await buildLoanEmbed(loan, client, {
           title: 'PLAYER LOAN OFFER',
           description: 'Review the details below, then respond using the buttons on the official offer in the Loans channel.',
