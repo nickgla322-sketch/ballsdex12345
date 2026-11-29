@@ -16,6 +16,16 @@ const PlayerLoan = require('../../models/playerLoan');
 const getGuildMembers = require('../../utils/getGuildMembers');
 const { LOAN_OFFER_LIFETIME_MS, loanButtons, buildLoanEmbed, areLoansEnabled, cancelLoan } = require('../../utils/loanManager');
 const LOANS_CHANNEL_ID = '1576704752396411091';
+const {
+  ASSISTANT_MANAGER_ROLE,
+  MANAGER_ROLE,
+  CHAIRMAN_ROLE,
+} = require('../../utils/permissions');
+const TEAM_STAFF_ROLE_IDS = [ASSISTANT_MANAGER_ROLE, MANAGER_ROLE, CHAIRMAN_ROLE].filter(Boolean);
+
+function hasTeamManagementRole(member) {
+  return TEAM_STAFF_ROLE_IDS.some(roleId => member.roles.cache.has(roleId));
+}
 
 const CHAIRMAN_ROLE_ID = '1374495155310297099';
 const PRESIDENT_ROLE_ID = '1374495054231638107';
@@ -177,12 +187,13 @@ module.exports = {
       const players = [...originRole.members.values()].filter(member =>
         !member.user.bot &&
         !staffIds.has(member.id) &&
+        !hasTeamManagementRole(member) &&
         !loanedPlayerIds.has(member.id)
       );
 
       if (!players.length) {
         return interaction.editReply({
-          content: 'Your team has no eligible players available to loan. Staff members and players already involved in a pending or active loan are excluded.',
+          content: 'Your team has no eligible players available to loan. Assistant managers, managers, chairmen, other team staff, and players already involved in a pending or active loan are excluded. A player must be demoted before they can be loaned.',
         });
       }
 
@@ -346,8 +357,16 @@ module.exports = {
         return interaction.editReply({ content: 'The player is no longer on your team. No loan offer was sent.', components: [] });
       }
       const playerStaff = await Staffs.findOne({ userId: playerId });
-      if (playerStaff) {
-        return interaction.editReply({ content: 'That user has a team staff position and cannot be loaned as a player.', components: [] });
+      if (playerStaff || hasTeamManagementRole(refreshedPlayer)) {
+        const position = playerStaff?.position === 'assistant'
+          ? 'Assistant Manager'
+          : playerStaff?.position
+            ? playerStaff.position.charAt(0).toUpperCase() + playerStaff.position.slice(1)
+            : 'team management';
+        return interaction.editReply({
+          content: `That player is still an **${position}**. Assistant managers, managers, and chairmen cannot be loaned. They must be demoted and have their team staff role removed before a loan offer can be created.`,
+          components: [],
+        });
       }
       const currentDestinationChairman = await Staffs.findOne({ teamRoleId: destinationTeam.roleId, position: 'chairman' });
       if (!currentDestinationChairman) {
