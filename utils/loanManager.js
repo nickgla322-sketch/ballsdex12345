@@ -40,6 +40,100 @@ function loanProgress(loan) {
   }];
 }
 
+
+async function getGameweekState(guildId) {
+  return GameweekState.findOneAndUpdate(
+    { guildId },
+    { $setOnInsert: { currentGameweek: 0, loansEnabled: false } },
+    { new: true, upsert: true, setDefaultsOnInsert: true }
+  );
+}
+
+async function areLoansEnabled(guildId) {
+  const state = await getGameweekState(guildId);
+  return state.loansEnabled === true;
+}
+
+async function setLoansEnabled(guildId, enabled, actorId) {
+  return GameweekState.findOneAndUpdate(
+    { guildId },
+    {
+      $set: { loansEnabled: enabled, updatedBy: actorId },
+      $setOnInsert: { currentGameweek: 0 },
+    },
+    { new: true, upsert: true, setDefaultsOnInsert: true }
+  );
+}
+
+async function updateLoanPublicMessage(client, loan, title, statusNote) {
+  if (!loan.loansChannelMessageId) return;
+  try {
+    const channel = await client.channels.fetch(loan.loansChannelId || LOANS_CHANNEL_ID);
+    const message = await channel.messages.fetch(loan.loansChannelMessageId);
+    await message.edit({
+      embeds: [await buildLoanEmbed(loan, client, { title, statusNote })],
+      components: [],
+      allowedMentions: { parse: [] },
+    });
+  } catch (error) {
+    console.error(`Could not update deadline notice for loan ${loan._id}:`, error.message);
+  }
+}
+
+async function disableLoans(client, guild, actorId) {
+  // Close the window first so no new offer can be accepted while cleanup runs.
+  await setLoansEnabled(guild.id, false, actorId);
+
+  const pending = await PlayerLoan.find({ guildId: guild.id, status: 'pending' });
+  const expired = [];
+  for (const loan of pending) {
+    const updated = await PlayerLoan.findOneAndUpdate(
+      { _id: loan._id, status: 'pending' },
+      { $set: { status: 'expired' } },
+      { new: true }
+    );
+    if (!updated) continue;
+    expired.push(updated);
+    await updateLoanPublicMessage(
+      client,
+      updated,
+      'LOAN DEADLINE HIT',
+      'The loan deadline has hit. This offer is closed and can no longer be accepted. No team roles were changed.'
+    );
+    await sendLoanStatusDMs(
+      client,
+      updated,
+      `The loan deadline has hit for the offer involving <@${updated.playerId}> between **${updated.originTeamName}** and **${updated.destinationTeamName}**. The offer is closed and cannot be accepted.`
+    );
+  }
+
+  const active = await PlayerLoan.find({ guildId: guild.id, status: 'active' }).sort({ activatedAt: 1 });
+  const ended = [];
+  const failed = [];
+  for (const loan of active) {
+    try {
+      await returnLoan(loan, guild);
+      ended.push(loan);
+      await updateLoanPublicMessage(
+        client,
+        loan,
+        'LOAN ENDED - DEADLINE HIT',
+        'The loan window has closed. This loan has ended and the player has returned to the origin team.'
+      );
+      await sendLoanStatusDMs(
+        client,
+        loan,
+        `The loan deadline has hit. The loan for <@${loan.playerId}> has ended, and the player has returned to **${loan.originTeamName}** from **${loan.destinationTeamName}**.`
+      );
+    } catch (error) {
+      console.error(`Could not end loan ${loan._id} after deadline:`, error);
+      failed.push({ loan, reason: error.message });
+    }
+  }
+
+  return { expired, ended, failed };
+}
+
 async function buildLoanEmbed(loan, client, options = {}) {
   const originTeam = await Teams.findOne({ roleId: loan.originTeamRoleId }).lean();
   const destinationTeam = await Teams.findOne({ roleId: loan.destinationTeamRoleId }).lean();
@@ -192,6 +286,9 @@ async function activateLoan(loan, client) {
   activatingLoans.add(id);
 
   try {
+    if (!(await areLoansEnabled(loan.guildId))) {
+      return { ok: false, message: 'Wait until loans are permitted, which is when all teams have played their matches for this gameweek.' };
+    }
     const claimed = await PlayerLoan.findOneAndUpdate(
       {
         _id: loan._id,
@@ -203,6 +300,10 @@ async function activateLoan(loan, client) {
       { new: true }
     );
     if (!claimed) return { ok: false, message: 'This loan is no longer awaiting approval.' };
+    if (!(await areLoansEnabled(claimed.guildId))) {
+      await PlayerLoan.updateOne({ _id: claimed._id, status: 'activating' }, { $set: { status: 'expired' } });
+      return { ok: false, message: 'Loan deadline hit. Loans are no longer permitted for this gameweek.' };
+    }
 
     const guild = await client.guilds.fetch(claimed.guildId);
     const member = await guild.members.fetch(claimed.playerId);
@@ -341,6 +442,10 @@ async function handleLoanButton(interaction, client) {
 
   if (loan.status !== 'pending') {
     return interaction.reply({ content: `This loan offer is no longer pending (status: ${loan.status}).`, flags: MessageFlags.Ephemeral });
+  }
+
+  if (!(await areLoansEnabled(loan.guildId))) {
+    return interaction.reply({ content: 'Loan deadline hit. Wait until loans are permitted, which is when all teams have played their matches for this gameweek.', flags: MessageFlags.Ephemeral });
   }
 
   if (Date.now() >= loan.expiresAt.getTime()) {
@@ -519,6 +624,9 @@ async function completeGameweek(guild, actorId) {
 
 module.exports = {
   LOAN_OFFER_LIFETIME_MS,
+  areLoansEnabled,
+  setLoansEnabled,
+  disableLoans,
   loanButtons,
   buildLoanEmbed,
   activateLoan,
