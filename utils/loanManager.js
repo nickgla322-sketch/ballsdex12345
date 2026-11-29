@@ -281,7 +281,7 @@ async function handleLoanButton(interaction, client) {
   const isPlayer = interaction.user.id === loan.playerId;
   const isDestinationChairman = interaction.user.id === loan.destinationChairmanId;
   if (!isPlayer && !isDestinationChairman) {
-    return interaction.reply({ content: 'Only the player and destination chairman named in this offer can respond.', flags: MessageFlags.Ephemeral });
+    return interaction.reply({ content: 'Only people involved in this loan offer can respond.', flags: MessageFlags.Ephemeral });
   }
 
   if (loan.status !== 'pending') {
