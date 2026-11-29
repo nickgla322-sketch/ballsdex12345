@@ -30,7 +30,7 @@ async function withRosterSlot(guild, teamRoleId, action, options = {}) {
     const reservationQuery = {
       guildId: guild.id,
       originTeamRoleId: teamRoleId,
-      status: 'active',
+      status: { $in: ['active', 'activating'] },
     };
     if (options.excludeLoanId) reservationQuery._id = { $ne: options.excludeLoanId };
     const reservedSlots = await PlayerLoan.countDocuments(reservationQuery);
