@@ -14,6 +14,7 @@ const getGuildMembers = require('../../utils/getGuildMembers');
 const Divisions = require('../../models/divisions');
 const Teams = require('../../models/teams');
 const Staffs = require('../../models/staffs');
+const PlayerLoan = require('../../models/playerLoan');
 
 function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -195,9 +196,15 @@ const options = divisions.map(division =>
 
         const role = interaction.guild.roles.cache.get(team.roleId);
 
-        const playerCount = role
-          ? role.members.size
-          : 0;
+        // Match /teaminfo: active outgoing loans still count toward the
+        // original team's roster total even though the player role has moved.
+        const outgoingLoans = await PlayerLoan.countDocuments({
+          guildId: interaction.guild.id,
+          originTeamRoleId: team.roleId,
+          status: 'active',
+        });
+
+        const playerCount = (role ? role.members.size : 0) + outgoingLoans;
 
         const field = {
           name: `${team.emoji || ''} ${team.name}`.slice(0, 256),
