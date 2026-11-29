@@ -195,7 +195,7 @@ module.exports = {
     const activeLoan = await PlayerLoan.findOne({
       guildId: interaction.guild.id,
       playerId: player.id,
-      status: 'active',
+      status: { $in: ['active', 'activating'] },
     }).lean();
     if (activeLoan) {
       return interaction.reply({
