@@ -126,7 +126,7 @@ async function buildLoanEmbed(loan, client, options = {}) {
   const destinationLabel = `${formatTeamEmoji(destinationTeam)} ${destinationTeam?.name || loan.destinationTeamName}`.trim();
   const expiresUnix = loan.expiresAt ? Math.floor(new Date(loan.expiresAt).getTime() / 1000) : null;
   const embed = new EmbedBuilder()
-    .setColor(loan.status === 'active' || loan.status === 'completed' ? 0x2ecc71 : loan.status === 'declined' || loan.status === 'expired' || loan.status === 'failed' ? 0xe74c3c : 0x3498db)
+    .setColor(loan.status === 'active' || loan.status === 'completed' ? 0x2ecc71 : loan.status === 'declined' || loan.status === 'expired' || loan.status === 'failed' || loan.status === 'cancelled' ? 0xe74c3c : 0x3498db)
     .setTitle(options.title || `${originTeam?.name || loan.originTeamName} → ${destinationTeam?.name || loan.destinationTeamName}`.slice(0, 256))
     .setDescription(options.description || 'Loan details and approval progress.')
     .addFields(
@@ -526,6 +526,66 @@ async function handleLoanButton(interaction, client) {
   await sendLoanStatusDMs(client, accepted, `Loan offer status for <@${accepted.playerId}>: ${accepted.playerAccepted ? 'Player accepted.' : 'Player pending.'} ${accepted.chairmanAccepted ? 'Destination chairman accepted.' : 'Destination chairman pending.'} Both must accept before the loan starts.`);
 }
 
+async function cancelLoan(loan, guild, cancelledBy) {
+  if (!loan || loan.status !== 'active') {
+    throw new Error('Only an active loan can be cancelled.');
+  }
+
+  const member = await guild.members.fetch(loan.playerId);
+  const originRole = await guild.roles.fetch(loan.originTeamRoleId);
+  const destinationRole = await guild.roles.fetch(loan.destinationTeamRoleId);
+  if (!originRole || !destinationRole) {
+    throw new Error('The origin or destination team role no longer exists.');
+  }
+
+  const result = await withRosterSlot(
+    guild,
+    loan.originTeamRoleId,
+    async () => {
+      const hadOriginRole = member.roles.cache.has(loan.originTeamRoleId);
+      const hadDestinationRole = member.roles.cache.has(loan.destinationTeamRoleId);
+      await member.roles.add(loan.originTeamRoleId, `Loan cancelled by league administration (${cancelledBy})`);
+      try {
+        if (hadDestinationRole) {
+          await member.roles.remove(loan.destinationTeamRoleId, 'Loan cancelled; player returned to original team');
+        }
+      } catch (error) {
+        if (!hadOriginRole) {
+          await member.roles.remove(loan.originTeamRoleId, 'Rolling back failed loan cancellation').catch(() => {});
+        }
+        throw error;
+      }
+    },
+    { excludeLoanId: loan._id }
+  );
+
+  if (!result.ok) {
+    throw new Error(result.full
+      ? `Original team is unexpectedly full (${result.count}/16); cancellation could not return the player.`
+      : 'A roster update is already running for the original team.');
+  }
+
+  loan.status = 'cancelled';
+  loan.returnedAt = new Date();
+  loan.cancelledBy = cancelledBy;
+  try {
+    await loan.save();
+  } catch (error) {
+    await member.roles.add(loan.destinationTeamRoleId, 'Rolling back failed loan cancellation').catch(() => {});
+    await member.roles.remove(loan.originTeamRoleId, 'Rolling back failed loan cancellation').catch(() => {});
+    throw error;
+  }
+
+  await completeTeamLoan({
+    guildId: loan.guildId,
+    playerId: loan.playerId,
+    loanId: loan._id,
+    returnedAt: loan.returnedAt,
+  }).catch(error => console.error('Could not update cancelled loan history:', error));
+
+  return result.count;
+}
+
 async function returnLoan(loan, guild) {
   const member = await guild.members.fetch(loan.playerId);
   const destinationRole = await guild.roles.fetch(loan.destinationTeamRoleId);
@@ -649,6 +709,7 @@ module.exports = {
   buildLoanEmbed,
   activateLoan,
   handleLoanButton,
+  cancelLoan,
   completeGameweek,
   expirePendingLoanOffers,
 };
