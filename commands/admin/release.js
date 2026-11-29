@@ -12,6 +12,7 @@ const { ROSTER_MAX } = require('../../utils/roster');
 
 const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
+const PlayerLoan = require('../../models/playerLoan');
 const { recordTeamRelease } = require('../../utils/transferHistory');
 
 const FREE_AGENT_ROLE_ID = '1374495332846669956';
@@ -187,6 +188,19 @@ module.exports = {
     } catch {
       return interaction.reply({
         content: 'That player could not be found in the server.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    const activeLoan = await PlayerLoan.findOne({
+      guildId: interaction.guild.id,
+      playerId: player.id,
+      status: 'active',
+    }).lean();
+    if (activeLoan) {
+      return interaction.reply({
+        content: `<@${player.id}> is currently loaned to **${activeLoan.destinationTeamName}**. Players with active loans cannot be released. Contact the President or Vice President about any loan issue.`,
+        allowedMentions: { parse: [] },
         flags: MessageFlags.Ephemeral,
       });
     }
