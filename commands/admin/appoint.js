@@ -19,6 +19,7 @@ const { ROSTER_MAX, withRosterSlot } = require('../../utils/roster');
 
 const Teams = require('../../models/teams');
 const Staffs = require('../../models/staffs');
+const { recordTeamSigning } = require('../../utils/transferHistory');
 const Divisions = require('../../models/divisions');
 
 const FREE_AGENT_ROLE_ID = '1374495332846669956';
@@ -346,6 +347,15 @@ module.exports = {
                   teamName: team.name,
                   position,
                 });
+
+                if (addedTeamRole) {
+                  await recordTeamSigning({
+                    guildId: interaction.guild.id,
+                    playerId: user.id,
+                    team,
+                    signedBy: interaction.user.id,
+                  });
+                }
               } catch (operationError) {
                 if (hadFreeAgentRole && !member.roles.cache.has(FREE_AGENT_ROLE_ID)) {
                   await member.roles.add(FREE_AGENT_ROLE_ID, 'Rolling back failed appointment').catch(() => {});
