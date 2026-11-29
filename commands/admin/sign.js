@@ -17,6 +17,7 @@ const Staffs = require('../../models/staffs');
 const Teams = require('../../models/teams');
 const { recordTeamSigning } = require('../../utils/transferHistory');
 const TransferHistory = require('../../models/transferHistory');
+const PlayerLoan = require('../../models/playerLoan');
 
 const POTENTIAL_LOAN_FRAUD_CHANNEL_ID = '1374495867691597976';
 
@@ -101,6 +102,19 @@ module.exports = {
     } catch {
       return interaction.reply({
         content: 'This player could not be found in the server.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    const activeLoan = await PlayerLoan.findOne({
+      guildId: interaction.guild.id,
+      playerId: player.id,
+      status: 'active',
+    }).lean();
+    if (activeLoan) {
+      return interaction.reply({
+        content: `<@${player.id}> is currently loaned to **${activeLoan.destinationTeamName}**. You cannot sign a player who is under an active loan.`,
+        allowedMentions: { parse: [] },
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -322,6 +336,20 @@ module.exports = {
               'You could not be found in the server. Please contact a server administrator.',
           });
 
+          return;
+        }
+
+        // An active loan cannot be broken through the forced-signing button.
+        const activeLoan = await PlayerLoan.findOne({
+          guildId: interaction.guild.id,
+          playerId: player.id,
+          status: 'active',
+        }).lean();
+        if (activeLoan) {
+          await currentMember.roles.add(team.roleId, 'Restoring destination team role for active loan').catch(() => {});
+          await btnInteraction.editReply({
+            content: `Your loan to **${activeLoan.destinationTeamName}** is still active. You cannot leave the loan through this button. Contact the President or Vice President about any loan issue.`,
+          });
           return;
         }
 
