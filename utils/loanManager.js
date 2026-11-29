@@ -298,7 +298,6 @@ async function completeGameweek(guild, actorId) {
     {
       $inc: { currentGameweek: 1 },
       $set: { updatedBy: actorId },
-      $setOnInsert: { currentGameweek: 0 },
     },
     { new: true, upsert: true, setDefaultsOnInsert: true }
   );
