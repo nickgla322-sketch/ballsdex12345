@@ -17,10 +17,13 @@ const LOANS_CHANNEL_ID = '1576704752396411091';
 const activatingLoans = new Set();
 
 function loanProgress(loan) {
-  const mark = accepted => accepted ? '✅' : '➖';
+  const playerDeclined = loan.status === 'declined' && loan.declinedBy === loan.playerId;
+  const chairmanDeclined = loan.status === 'declined' && loan.declinedBy === loan.destinationChairmanId;
+  const playerMark = playerDeclined ? '❌' : loan.playerAccepted ? '✅' : '➖';
+  const chairmanMark = chairmanDeclined ? '❌' : loan.chairmanAccepted ? '✅' : '➖';
   return [
-    { name: 'Player approval', value: `${mark(loan.playerAccepted)} <@${loan.playerId}> — ${loan.playerAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
-    { name: 'Destination chairman', value: `${mark(loan.chairmanAccepted)} <@${loan.destinationChairmanId}> — ${loan.chairmanAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
+    { name: 'Player approval', value: `${playerMark} <@${loan.playerId}> — ${playerDeclined ? 'Declined' : loan.playerAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
+    { name: 'Destination chairman', value: `${chairmanMark} <@${loan.destinationChairmanId}> — ${chairmanDeclined ? 'Declined' : loan.chairmanAccepted ? 'Accepted' : 'Waiting'}`, inline: true },
   ];
 }
 
@@ -107,7 +110,7 @@ async function sendLoanStatusDMs(client, loan, statusText) {
   for (const userId of new Set([loan.initiatedBy, loan.destinationChairmanId, loan.playerId])) {
     try {
       const user = await client.users.fetch(userId);
-      await user.send({ content: statusText, allowedMentions: { parse: [] } });
+      await user.send({ embeds: [await buildLoanEmbed(loan, client, { title: 'LOAN STATUS UPDATE', description: statusText })], allowedMentions: { parse: [] } });
     } catch (error) {
       console.error(`Could not send loan status DM to ${userId}:`, error.message);
     }
@@ -295,7 +298,7 @@ async function handleLoanButton(interaction, client) {
   if (action === 'loan_decline') {
     const declined = await PlayerLoan.findOneAndUpdate(
       { _id: loan._id, status: 'pending' },
-      { $set: { status: 'declined' } },
+      { $set: { status: 'declined', declinedBy: interaction.user.id } },
       { new: true }
     );
     if (!declined) {
