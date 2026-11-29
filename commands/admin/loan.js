@@ -80,6 +80,10 @@ module.exports = {
 
       const teamStaff = await Staffs.find({ teamRoleId: originTeam.roleId }).lean();
       const staffIds = new Set(teamStaff.map(entry => entry.userId));
+      await PlayerLoan.updateMany(
+        { guildId: interaction.guild.id, status: 'pending', expiresAt: { $lte: new Date() } },
+        { $set: { status: 'expired' } }
+      );
       const existingLoans = await PlayerLoan.find({
         guildId: interaction.guild.id,
         status: { $in: ACTIVE_STATUSES },
