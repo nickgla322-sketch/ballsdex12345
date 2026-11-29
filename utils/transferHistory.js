@@ -137,6 +137,41 @@ async function recordTeamSigning({ guildId, playerId, team, signedBy }) {
   });
 }
 
+async function recordTeamLoan({ guildId, playerId, loan }) {
+  return TransferHistory.findOneAndUpdate(
+    { guildId, playerId, loanId: loan._id.toString(), eventType: 'loan' },
+    {
+      $setOnInsert: {
+        guildId,
+        playerId,
+        teamRoleId: loan.destinationTeamRoleId,
+        teamName: loan.destinationTeamName || 'Unknown team',
+        signedBy: loan.initiatedBy || null,
+        startedAt: loan.activatedAt || new Date(),
+        endedAt: null,
+        source: 'live',
+        eventType: 'loan',
+        loanId: loan._id.toString(),
+        originTeamRoleId: loan.originTeamRoleId,
+        originTeamName: loan.originTeamName || 'Unknown team',
+        destinationTeamRoleId: loan.destinationTeamRoleId,
+        destinationTeamName: loan.destinationTeamName || 'Unknown team',
+        durationWeeks: loan.durationWeeks,
+        initiatedBy: loan.initiatedBy || null,
+      },
+    },
+    { new: true, upsert: true }
+  );
+}
+
+async function completeTeamLoan({ guildId, playerId, loanId, returnedAt = new Date() }) {
+  return TransferHistory.findOneAndUpdate(
+    { guildId, playerId, loanId: loanId.toString(), eventType: 'loan' },
+    { $set: { endedAt: returnedAt, returnedAt } },
+    { new: true }
+  );
+}
+
 async function recordTeamRelease({ guildId, playerId, teamRoleId }) {
   const current = await TransferHistory.findOne({ guildId, playerId, teamRoleId, endedAt: null }).sort({ startedAt: -1 });
   if (!current) return null;
@@ -170,5 +205,7 @@ module.exports = {
   backfillFromDiscordLogs,
   recordTeamSigning,
   recordTeamRelease,
+  recordTeamLoan,
+  completeTeamLoan,
   ensureCurrentTeamStint,
 };
