@@ -1,5 +1,6 @@
 const TransferHistory = require('../models/transferHistory');
 const TransferHistoryMigration = require('../models/transferHistoryMigration');
+const Teams = require('../models/teams');
 const LOG_CHANNEL_ID = '1374495742151884810';
 
 function mentionId(value, role = false) {
@@ -65,8 +66,16 @@ async function backfillFromDiscordLogs(guild, client) {
       if (event) events.push(event);
     }
   }
+  const teams = await Teams.find().lean();
+  const teamNames = new Map(teams.map(team => [team.roleId, team.name]));
+  for (const event of events) {
+    event.teamName = teamNames.get(event.teamRoleId) || 'Unknown team';
+  }
   events.sort((a, b) => a.at - b.at);
 
+  // If a previous attempt stopped partway through, rebuild only imported log
+  // records so rerunning the migration cannot duplicate those records.
+  await TransferHistory.deleteMany({ guildId: guild.id, source: 'discord_log' });
   const openByPlayer = new Map();
   for (const event of events) {
     const open = openByPlayer.get(event.playerId);
