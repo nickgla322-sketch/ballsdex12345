@@ -14,10 +14,12 @@ const Teams = require('../../models/teams');
 const Divisions = require('../../models/divisions');
 const PlayerLoan = require('../../models/playerLoan');
 const getGuildMembers = require('../../utils/getGuildMembers');
-const { LOAN_OFFER_LIFETIME_MS, loanButtons, buildLoanEmbed, areLoansEnabled } = require('../../utils/loanManager');
+const { LOAN_OFFER_LIFETIME_MS, loanButtons, buildLoanEmbed, areLoansEnabled, cancelLoan } = require('../../utils/loanManager');
 const LOANS_CHANNEL_ID = '1576704752396411091';
 
 const CHAIRMAN_ROLE_ID = '1374495155310297099';
+const PRESIDENT_ROLE_ID = '1374495054231638107';
+const VICE_PRESIDENT_ROLE_ID = '1374495059470188636';
 const ACTIVE_STATUSES = ['pending', 'activating', 'active'];
 
 async function awaitComponent(message, userId, componentType) {
@@ -31,21 +33,93 @@ async function awaitComponent(message, userId, componentType) {
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('loan')
-    .setDescription('Offer to loan one of your players to another team')
-    .addIntegerOption(option =>
-      option
-        .setName('gameweeks')
-        .setDescription('How many gameweeks the loan will last')
-        .setRequired(true)
-        .addChoices(
-          { name: '1 gameweek', value: 1 },
-          { name: '2 gameweeks', value: 2 },
-          { name: '3 gameweeks', value: 3 },
-          { name: '4 gameweeks', value: 4 },
+    .setDescription('Manage player loans')
+    .addSubcommand(subcommand =>
+      subcommand
+        .setName('offer')
+        .setDescription('Offer to loan one of your players to another team')
+        .addIntegerOption(option =>
+          option
+            .setName('gameweeks')
+            .setDescription('How many gameweeks the loan will last')
+            .setRequired(true)
+            .addChoices(
+              { name: '1 gameweek', value: 1 },
+              { name: '2 gameweeks', value: 2 },
+              { name: '3 gameweeks', value: 3 },
+              { name: '4 gameweeks', value: 4 },
+            )
+        )
+    )
+    .addSubcommand(subcommand =>
+      subcommand
+        .setName('cancel')
+        .setDescription('Cancel an active loan and return the player to their original team')
+        .addUserOption(option =>
+          option
+            .setName('player')
+            .setDescription('Player whose active loan should be cancelled')
+            .setRequired(true)
         )
     ),
 
   async execute(interaction, client) {
+    if (interaction.options.getSubcommand() === 'cancel') {
+      const isLeagueAdmin = interaction.member.roles.cache.has(PRESIDENT_ROLE_ID) ||
+        interaction.member.roles.cache.has(VICE_PRESIDENT_ROLE_ID);
+      if (!isLeagueAdmin) {
+        return interaction.reply({
+          content: 'Only the President or Vice President can cancel an active loan. Bring loan disputes to them.',
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+
+      const player = interaction.options.getUser('player', true);
+      const loan = await PlayerLoan.findOne({
+        guildId: interaction.guild.id,
+        playerId: player.id,
+        status: 'active',
+      });
+      if (!loan) {
+        return interaction.reply({
+          content: `<@${player.id}> does not have an active loan to cancel.`,
+          allowedMentions: { parse: [] },
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      try {
+        const rosterCount = await cancelLoan(loan, interaction.guild, interaction.user.id);
+        const loanMessage = loan.loansChannelMessageId
+          ? await client.channels.fetch(loan.loansChannelId || LOANS_CHANNEL_ID)
+              .then(channel => channel.messages.fetch(loan.loansChannelMessageId))
+              .catch(() => null)
+          : null;
+        if (loanMessage) {
+          await loanMessage.edit({
+            embeds: [await buildLoanEmbed(loan, client, {
+              title: 'LOAN CANCELLED BY LEAGUE ADMINISTRATION',
+              statusNote: `Cancelled by <@${interaction.user.id}>. <@${player.id}> has been returned to **${loan.originTeamName}**.`,
+            })],
+            components: [],
+            allowedMentions: { parse: [] },
+          }).catch(error => console.error('Could not update cancelled loan post:', error));
+        }
+        const playerUser = await client.users.fetch(player.id).catch(() => null);
+        if (playerUser) {
+          await playerUser.send(`Your loan to **${loan.destinationTeamName}** was cancelled by league administration. You have been returned to **${loan.originTeamName}**.`).catch(() => {});
+        }
+        return interaction.editReply({
+          content: `Cancelled <@${player.id}>'s loan to **${loan.destinationTeamName}**. They have been returned to **${loan.originTeamName}**. The loan record remains visible as cancelled. Original team roster: **${rosterCount}/16**.`,
+          allowedMentions: { parse: [] },
+        });
+      } catch (error) {
+        console.error('Failed to cancel loan:', error);
+        return interaction.editReply({ content: `Could not cancel this loan: ${error.message}` });
+      }
+    }
+
     if (!interaction.member.roles.cache.has(CHAIRMAN_ROLE_ID)) {
       return interaction.reply({
         content: 'Only team chairmen can use /loan.',
