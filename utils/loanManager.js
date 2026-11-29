@@ -113,6 +113,7 @@ async function activateLoan(loan, client) {
           await member.roles.remove(FREE_AGENT_ROLE_ID, 'Player loan activated');
         }
       } catch (error) {
+        await member.roles.add(claimed.originTeamRoleId, 'Rolling back failed player loan').catch(() => {});
         await member.roles.remove(claimed.destinationTeamRoleId, 'Rolling back failed player loan').catch(() => {});
         throw error;
       }
