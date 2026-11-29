@@ -1,4 +1,5 @@
 const getGuildMembers = require('./getGuildMembers');
+const PlayerLoan = require('../models/playerLoan');
 
 const ROSTER_MAX = 16;
 const activeTeams = new Set();
@@ -8,7 +9,7 @@ const activeTeams = new Set();
  * The shared lock prevents /sign and /appoint from exceeding the cap
  * when both commands are used at nearly the same time.
  */
-async function withRosterSlot(guild, teamRoleId, action) {
+async function withRosterSlot(guild, teamRoleId, action, options = {}) {
   if (activeTeams.has(teamRoleId)) {
     return { ok: false, busy: true };
   }
@@ -25,9 +26,17 @@ async function withRosterSlot(guild, teamRoleId, action) {
     }
 
     const currentCount = role.members.size;
+    // Active outgoing loans reserve a place so the player can always return.
+    const reservationQuery = {
+      guildId: guild.id,
+      originTeamRoleId: teamRoleId,
+      status: 'active',
+    };
+    if (options.excludeLoanId) reservationQuery._id = { $ne: options.excludeLoanId };
+    const reservedSlots = await PlayerLoan.countDocuments(reservationQuery);
 
-    if (currentCount >= ROSTER_MAX) {
-      return { ok: false, full: true, count: currentCount };
+    if (currentCount + reservedSlots >= ROSTER_MAX) {
+      return { ok: false, full: true, count: currentCount, reservedSlots };
     }
 
     await action();
