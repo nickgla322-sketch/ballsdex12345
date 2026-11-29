@@ -14,6 +14,7 @@ const { recordTeamRelease, recordTeamSigning } = require('./transferHistory');
 const FREE_AGENT_ROLE_ID = '1374495332846669956';
 const LOAN_OFFER_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const LOANS_CHANNEL_ID = '1576704752396411091';
+const TRANSACTIONS_CHANNEL_ID = '1374495742151884810';
 const activatingLoans = new Set();
 
 function formatTeamEmoji(team) {
@@ -150,6 +151,39 @@ async function expirePendingLoanOffers(client) {
   }
 }
 
+async function postLoanTransaction(client, loan) {
+  try {
+    const channel = await client.channels.fetch(TRANSACTIONS_CHANNEL_ID);
+    if (!channel?.isTextBased() || !channel.send) {
+      throw new Error('Transactions channel is unavailable or not text-based.');
+    }
+
+    const originTeam = await Teams.findOne({ roleId: loan.originTeamRoleId }).lean();
+    const destinationTeam = await Teams.findOne({ roleId: loan.destinationTeamRoleId }).lean();
+    const oldClub = `${formatTeamEmoji(originTeam)} ${originTeam?.name || loan.originTeamName}`.trim();
+    const newClub = `${formatTeamEmoji(destinationTeam)} ${destinationTeam?.name || loan.destinationTeamName}`.trim();
+    const duration = `${loan.durationWeeks} gameweek${loan.durationWeeks === 1 ? '' : 's'}`;
+
+    const embed = new EmbedBuilder()
+      .setColor(0x2ecc71)
+      .setTitle('PLAYER LOAN CONFIRMED')
+      .setDescription(`<@${loan.playerId}> has officially transferred on loan to **${newClub}**.`)
+      .addFields(
+        { name: 'Player', value: `<@${loan.playerId}>`, inline: true },
+        { name: 'Old club', value: oldClub || loan.originTeamName, inline: true },
+        { name: 'New club', value: newClub || loan.destinationTeamName, inline: true },
+        { name: 'Transfer', value: `**${oldClub || loan.originTeamName}** → **${newClub || loan.destinationTeamName}**`, inline: false },
+        { name: 'Command used by', value: `<@${loan.initiatedBy}>`, inline: true },
+        { name: 'Loan duration', value: duration, inline: true },
+      )
+      .setTimestamp(new Date());
+
+    await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+  } catch (error) {
+    console.error(`Could not post transaction for activated loan ${loan._id}:`, error);
+  }
+}
+
 async function activateLoan(loan, client) {
   const id = loan._id.toString();
   let movedMember = null;
@@ -227,6 +261,9 @@ async function activateLoan(loan, client) {
     claimed.activatedAt = new Date();
     claimed.startedGameweek = currentWeek.currentGameweek;
     await claimed.save();
+
+    // Transaction logging must never roll back an otherwise successful loan.
+    await postLoanTransaction(client, claimed);
 
     await recordTeamRelease({
       guildId: claimed.guildId,
