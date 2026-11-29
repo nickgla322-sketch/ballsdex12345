@@ -370,6 +370,10 @@ async function activateLoan(loan, client) {
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
 
+    if (!(await areLoansEnabled(claimed.guildId))) {
+      throw new Error('Loan deadline hit. Loans are no longer permitted for this gameweek.');
+    }
+
     const destinationTeam = await Teams.findOne({ roleId: claimed.destinationTeamRoleId });
     claimed.status = 'active';
     claimed.activatedAt = new Date();
@@ -412,9 +416,10 @@ async function activateLoan(loan, client) {
       await movedMember.roles.add(loan.originTeamRoleId, 'Rolling back failed loan activation').catch(() => {});
       await movedMember.roles.remove(loan.destinationTeamRoleId, 'Rolling back failed loan activation').catch(() => {});
     }
+    const failureStatus = (await areLoansEnabled(loan.guildId).catch(() => true)) ? 'failed' : 'expired';
     await PlayerLoan.updateOne(
       { _id: loan._id, status: 'activating' },
-      { $set: { status: 'failed' } }
+      { $set: { status: failureStatus } }
     );
     return { ok: false, message: error.message || 'The loan could not be activated.' };
   } finally {
