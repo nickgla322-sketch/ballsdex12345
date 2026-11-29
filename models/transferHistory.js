@@ -5,6 +5,8 @@ const transferHistorySchema = new mongoose.Schema({
   playerId: { type: String, required: true, index: true },
   teamRoleId: { type: String, required: true },
   teamName: { type: String, default: 'Unknown team' },
+  previousTeamRoleId: { type: String, default: null },
+  previousTeamName: { type: String, default: null },
   signedBy: { type: String, default: null },
   startedAt: { type: Date, required: true },
   endedAt: { type: Date, default: null },
