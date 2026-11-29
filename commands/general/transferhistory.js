@@ -38,9 +38,31 @@ function makePage(records, page, pageCount, target, teamByRoleId) {
     const duration = durationLabel(record.startedAt, record.endedAt);
     const signedBy = record.signedBy ? `<@${record.signedBy}>` : 'N/A';
     const baseline = record.source === 'baseline';
+    const isLoan = record.eventType === 'loan';
     const team = teamByRoleId.get(record.teamRoleId);
     const emoji = team?.emoji ? `${team.emoji} ` : '';
     const teamName = record.teamName || team?.name || 'Unknown team';
+
+    if (isLoan) {
+      const origin = teamByRoleId.get(record.originTeamRoleId);
+      const destination = teamByRoleId.get(record.destinationTeamRoleId);
+      const originLabel = `${origin?.emoji ? `${origin.emoji} ` : ''}${record.originTeamName || origin?.name || 'Unknown team'}`;
+      const destinationLabel = `${destination?.emoji ? `${destination.emoji} ` : ''}${record.destinationTeamName || destination?.name || teamName}`;
+      const loanLines = [
+        `**Loan started:** <t:${started}:f>`,
+        `**From:** ${originLabel}`,
+        `**To:** ${destinationLabel}`,
+        `**Loan length:** ${record.durationWeeks || 0} gameweek(s)`,
+        `**Initiated by:** ${record.initiatedBy ? `<@${record.initiatedBy}>` : signedBy}`,
+        ended ? `**Returned:** <t:${ended}:f>` : '**Status:** Currently on loan',
+      ];
+      if (ended) loanLines.push(`**Time on loan:** ${duration}`);
+      return {
+        name: `${number}. 🔁 LOAN: ${originLabel} → ${destinationLabel}`.slice(0, 256),
+        value: loanLines.join('\n').slice(0, 1024),
+        inline: false,
+      };
+    }
 
     const lines = [
       `${baseline ? '**Tracking began:**' : '**Signed:**'} <t:${started}:f>`,
@@ -63,9 +85,9 @@ function makePage(records, page, pageCount, target, teamByRoleId) {
   const embed = new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle(`Transfer History • ${target.username}`)
-    .setDescription('Team-by-team signing and departure records, oldest first.')
+    .setDescription('Team signings, departures, and loan records, oldest first.')
     .addFields(fields)
-    .setFooter({ text: `Page ${page + 1}/${pageCount} • ${records.length} recorded team stints` })
+    .setFooter({ text: `Page ${page + 1}/${pageCount} • ${records.length} recorded history events` })
     .setTimestamp();
 
   const row = new ActionRowBuilder().addComponents(
