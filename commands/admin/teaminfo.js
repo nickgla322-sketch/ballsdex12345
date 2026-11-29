@@ -156,10 +156,12 @@ module.exports = {
 
   async execute(interaction, client) {
     try {
-      // Acknowledge the command immediately to prevent a timeout.
-      await interaction.deferReply({
-        flags: MessageFlags.Ephemeral,
-      });
+      // The interaction may already have been acknowledged by interactionCreate.
+      if (!interaction.deferred && !interaction.replied) {
+        await interaction.deferReply({
+          flags: MessageFlags.Ephemeral,
+        });
+      }
 
       const divisions = await Divisions.find().sort({ name: 1 });
 
@@ -352,7 +354,7 @@ module.exports = {
             },
             {
               name: `Players (${rosterCount}/16)`,
-              value: combinedPlayerList,
+              value: playerList,
               inline: false,
             }
           )
