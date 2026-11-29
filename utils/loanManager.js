@@ -28,31 +28,36 @@ function loanButtons(loanId) {
 }
 
 async function notifyLoanParties(client, loan, content, disableButtons = false) {
-  const ids = [loan.playerId, loan.destinationChairmanId];
-  for (const userId of ids) {
+  const recipients = [
+    {
+      userId: loan.playerId,
+      messageId: loan.playerDmMessageId,
+      channelId: loan.playerDmChannelId,
+      accepted: loan.playerAccepted,
+    },
+    {
+      userId: loan.destinationChairmanId,
+      messageId: loan.chairmanDmMessageId,
+      channelId: loan.chairmanDmChannelId,
+      accepted: loan.chairmanAccepted,
+    },
+  ];
+
+  for (const recipient of recipients) {
+    if (!recipient.messageId || !recipient.channelId) continue;
     try {
-      const user = await client.users.fetch(userId);
+      const user = await client.users.fetch(recipient.userId);
       const dm = await user.createDM();
-      const recent = await dm.messages.fetch({ limit: 20 }).catch(() => null);
-      if (!recent) continue;
-      const message = recent.find(m =>
-        m.author.id === client.user.id &&
-        (m.content.includes(`Loan request ${loan._id}`) ||
-         m.content.includes(`Loan request for <@${loan.playerId}>`))
-      );
-      if (message) {
-        await message.edit({
-          content,
-          components: (disableButtons ||
-            (userId === loan.playerId && loan.playerAccepted) ||
-            (userId === loan.destinationChairmanId && loan.chairmanAccepted))
-            ? []
-            : [loanButtons(loan._id.toString())],
-          allowedMentions: { parse: [] },
-        }).catch(() => {});
-      }
+      const message = await dm.messages.fetch(recipient.messageId);
+      await message.edit({
+        content,
+        components: (disableButtons || recipient.accepted)
+          ? []
+          : [loanButtons(loan._id.toString())],
+        allowedMentions: { parse: [] },
+      });
     } catch (error) {
-      console.error(`Could not update loan DM for ${userId}:`, error.message);
+      console.error(`Could not update loan DM for ${recipient.userId}:`, error.message);
     }
   }
 }
