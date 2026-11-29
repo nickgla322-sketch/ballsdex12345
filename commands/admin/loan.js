@@ -1,0 +1,311 @@
+const {
+  SlashCommandBuilder,
+  ActionRowBuilder,
+  StringSelectMenuBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ComponentType,
+  MessageFlags,
+} = require('discord.js');
+
+const Staffs = require('../../models/staffs');
+const Teams = require('../../models/teams');
+const PlayerLoan = require('../../models/playerLoan');
+const getGuildMembers = require('../../utils/getGuildMembers');
+const { LOAN_OFFER_LIFETIME_MS, loanButtons } = require('../../utils/loanManager');
+
+const CHAIRMAN_ROLE_ID = '1374495155310297099';
+const ACTIVE_STATUSES = ['pending', 'activating', 'active'];
+
+async function awaitComponent(message, userId, componentType) {
+  return message.awaitMessageComponent({
+    componentType,
+    time: 120000,
+    filter: component => component.user.id === userId,
+  });
+}
+
+module.exports = {
+  data: new SlashCommandBuilder()
+    .setName('loan')
+    .setDescription('Offer to loan one of your players to another team')
+    .addIntegerOption(option =>
+      option
+        .setName('gameweeks')
+        .setDescription('How many completed gameweeks the loan will last')
+        .setRequired(true)
+        .addChoices(
+          { name: '1 gameweek', value: 1 },
+          { name: '2 gameweeks', value: 2 },
+          { name: '3 gameweeks', value: 3 },
+          { name: '4 gameweeks', value: 4 },
+        )
+    ),
+
+  async execute(interaction, client) {
+    if (!interaction.member.roles.cache.has(CHAIRMAN_ROLE_ID)) {
+      return interaction.reply({
+        content: 'Only team chairmen can use /loan.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    const staffEntry = await Staffs.findOne({
+      userId: interaction.user.id,
+      position: 'chairman',
+    });
+    if (!staffEntry) {
+      return interaction.reply({
+        content: 'You must be recorded as a team chairman to loan players.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    const originTeam = await Teams.findOne({ roleId: staffEntry.teamRoleId });
+    if (!originTeam) {
+      return interaction.reply({
+        content: 'Your team could not be found in the league database.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    const durationWeeks = interaction.options.getInteger('gameweeks', true);
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+    try {
+      await getGuildMembers(interaction.guild);
+      const originRole = await interaction.guild.roles.fetch(originTeam.roleId);
+      if (!originRole) throw new Error('Your team role could not be found.');
+
+      const teamStaff = await Staffs.find({ teamRoleId: originTeam.roleId }).lean();
+      const staffIds = new Set(teamStaff.map(entry => entry.userId));
+      const existingLoans = await PlayerLoan.find({
+        guildId: interaction.guild.id,
+        status: { $in: ACTIVE_STATUSES },
+      }).select('playerId').lean();
+      const loanedPlayerIds = new Set(existingLoans.map(loan => loan.playerId));
+
+      const players = [...originRole.members.values()].filter(member =>
+        !member.user.bot &&
+        !staffIds.has(member.id) &&
+        !loanedPlayerIds.has(member.id)
+      );
+
+      if (!players.length) {
+        return interaction.editReply({
+          content: 'Your team has no eligible players available to loan. Staff members and players already involved in a pending or active loan are excluded.',
+        });
+      }
+
+      if (players.length > 25) {
+        return interaction.editReply({
+          content: 'There are too many eligible players to display in one menu.',
+        });
+      }
+
+      const playerMenu = new StringSelectMenuBuilder()
+        .setCustomId('loan_player_select')
+        .setPlaceholder('Choose a player from your team')
+        .addOptions(players.map(member => ({
+          label: (member.displayName || member.user.username).slice(0, 100),
+          description: `@${member.user.username}`.slice(0, 100),
+          value: member.id,
+        })));
+
+      await interaction.editReply({
+        content: `**Your team:** ${originTeam.emoji || ''} **${originTeam.name}**\nSelect the player you want to loan:`,
+        components: [new ActionRowBuilder().addComponents(playerMenu)],
+      });
+
+      const response = await interaction.fetchReply();
+      let playerSelection;
+      try {
+        playerSelection = await awaitComponent(response, interaction.user.id, ComponentType.StringSelect);
+      } catch {
+        return interaction.editReply({ content: 'No player selected. The loan was cancelled.', components: [] });
+      }
+      await playerSelection.deferUpdate();
+      const playerId = playerSelection.values[0];
+      const playerMember = await interaction.guild.members.fetch(playerId).catch(() => null);
+      if (!playerMember || !playerMember.roles.cache.has(originTeam.roleId)) {
+        return interaction.editReply({ content: 'That player is no longer on your team. Please run /loan again.', components: [] });
+      }
+
+      const teams = await Teams.find({ roleId: { $ne: originTeam.roleId } }).sort({ name: 1 }).lean();
+      if (!teams.length) {
+        return interaction.editReply({ content: 'There are no other teams available for a loan.', components: [] });
+      }
+      if (teams.length > 25) {
+        return interaction.editReply({ content: 'There are too many destination teams to display in one menu.', components: [] });
+      }
+
+      const teamMenu = new StringSelectMenuBuilder()
+        .setCustomId('loan_team_select')
+        .setPlaceholder('Choose the team receiving the loan')
+        .addOptions(teams.map(team => ({
+          label: team.name.slice(0, 100),
+          description: `Division: ${team.division || 'Unassigned'}`.slice(0, 100),
+          value: team.roleId,
+        })));
+
+      await interaction.editReply({
+        content: `Player selected: <@${playerId}>\nChoose the destination team:`,
+        components: [new ActionRowBuilder().addComponents(teamMenu)],
+        allowedMentions: { parse: [] },
+      });
+
+      let teamSelection;
+      try {
+        teamSelection = await awaitComponent(response, interaction.user.id, ComponentType.StringSelect);
+      } catch {
+        return interaction.editReply({ content: 'No destination team selected. The loan was cancelled.', components: [] });
+      }
+      await teamSelection.deferUpdate();
+
+      const destinationTeam = await Teams.findOne({
+        roleId: teamSelection.values[0],
+      });
+      if (!destinationTeam || destinationTeam.roleId === originTeam.roleId) {
+        return interaction.editReply({ content: 'That destination team is no longer available. Please run /loan again.', components: [] });
+      }
+
+      const destinationChairman = await Staffs.findOne({
+        teamRoleId: destinationTeam.roleId,
+        position: 'chairman',
+      });
+      if (!destinationChairman) {
+        return interaction.editReply({
+          content: `**${destinationTeam.name}** does not currently have a chairman, so a loan cannot be sent to that team.`,
+          components: [],
+        });
+      }
+
+      const alreadyLoaned = await PlayerLoan.findOne({
+        guildId: interaction.guild.id,
+        playerId,
+        status: { $in: ACTIVE_STATUSES },
+      });
+      if (alreadyLoaned) {
+        return interaction.editReply({ content: 'That player already has a pending or active loan.', components: [] });
+      }
+
+      const confirmRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('loan_confirm_yes')
+          .setLabel('Confirm Loan')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId('loan_confirm_no')
+          .setLabel('Cancel')
+          .setStyle(ButtonStyle.Secondary),
+      );
+
+      await interaction.editReply({
+        content:
+          `**Please confirm this loan.**\n\n` +
+          `Player: <@${playerId}>\n` +
+          `From: **${originTeam.name}**\n` +
+          `To: **${destinationTeam.name}**\n` +
+          `Duration: **${durationWeeks} gameweek(s)**\n\n` +
+          `Are you sure you want to loan this player to **${destinationTeam.name}**? ` +
+          `The player will be ineligible to play for **${originTeam.name}** for ${durationWeeks} completed gameweek(s), ` +
+          `and will only be permitted to play for **${destinationTeam.name}** during that period. ` +
+          'A gameweek is counted only when an authorized administrator runs /gameweekdone.\n\n' +
+          '**This action cannot be undone manually.** The destination chairman and the player must both accept the offer before any team roles change.',
+        components: [confirmRow],
+        allowedMentions: { parse: [] },
+      });
+
+      let confirmation;
+      try {
+        confirmation = await awaitComponent(response, interaction.user.id, ComponentType.Button);
+      } catch {
+        return interaction.editReply({ content: 'The confirmation timed out. No loan was created.', components: [] });
+      }
+
+      if (confirmation.customId !== 'loan_confirm_yes') {
+        await confirmation.update({ content: 'Loan cancelled. No changes were made.', components: [] });
+        return;
+      }
+      await confirmation.deferUpdate();
+
+      // Recheck membership and loan status immediately before creating the offer.
+      const refreshedPlayer = await interaction.guild.members.fetch(playerId).catch(() => null);
+      if (!refreshedPlayer || !refreshedPlayer.roles.cache.has(originTeam.roleId)) {
+        return interaction.editReply({ content: 'The player is no longer on your team. No loan offer was sent.', components: [] });
+      }
+      const duplicate = await PlayerLoan.findOne({
+        guildId: interaction.guild.id,
+        playerId,
+        status: { $in: ACTIVE_STATUSES },
+      });
+      if (duplicate) {
+        return interaction.editReply({ content: 'That player already has a pending or active loan.', components: [] });
+      }
+
+      const loan = await PlayerLoan.create({
+        guildId: interaction.guild.id,
+        playerId,
+        playerName: refreshedPlayer.displayName || refreshedPlayer.user.username,
+        originTeamRoleId: originTeam.roleId,
+        originTeamName: originTeam.name,
+        destinationTeamRoleId: destinationTeam.roleId,
+        destinationTeamName: destinationTeam.name,
+        initiatedBy: interaction.user.id,
+        destinationChairmanId: destinationChairman.userId,
+        durationWeeks,
+        expiresAt: new Date(Date.now() + LOAN_OFFER_LIFETIME_MS),
+      });
+
+      const requestText =
+        `Loan request ${loan._id}\n` +
+        `A player loan has been proposed.\n\n` +
+        `Player: <@${playerId}>\n` +
+        `From: **${originTeam.name}**\n` +
+        `To: **${destinationTeam.name}**\n` +
+        `Duration: **${durationWeeks} gameweek(s)**\n\n` +
+        'Both you and the other recipient must accept before the player changes teams. ' +
+        'This request expires in **6 hours**.';
+
+      let sentMessages = [];
+      try {
+        for (const recipientId of new Set([playerId, destinationChairman.userId])) {
+          const user = await client.users.fetch(recipientId);
+          const message = await user.send({
+            content: requestText,
+            components: [loanButtons(loan._id.toString())],
+            allowedMentions: { parse: [] },
+          });
+          sentMessages.push(message);
+        }
+      } catch (dmError) {
+        loan.status = 'failed';
+        await loan.save();
+        await Promise.all(sentMessages.map(message =>
+          message.edit({ content: 'This loan offer could not be delivered to all recipients, so it has been cancelled.', components: [] }).catch(() => {})
+        ));
+        console.error('Could not deliver player loan DMs:', dmError);
+        return interaction.editReply({
+          content: 'The loan offer could not be delivered to both the player and the destination chairman. Make sure both users can receive DMs. No team roles were changed.',
+          components: [],
+        });
+      }
+
+      return interaction.editReply({
+        content:
+          `Loan offer sent for <@${playerId}> to **${destinationTeam.name}** for **${durationWeeks} gameweek(s)**.\n\n` +
+          `The destination chairman (<@${destinationChairman.userId}>) and the player must both accept within 6 hours. ` +
+          'The player will remain on your team until both approvals are received.',
+        components: [],
+        allowedMentions: { parse: [] },
+      });
+    } catch (error) {
+      console.error('Loan command failed:', error);
+      return interaction.editReply({
+        content: `Could not create the loan offer: ${error.message || 'unexpected error'}`,
+        components: [],
+      }).catch(() => {});
+    }
+  },
+};
