@@ -64,6 +64,8 @@ async function notifyLoanParties(client, loan, content, disableButtons = false) 
 
 async function activateLoan(loan, client) {
   const id = loan._id.toString();
+  let movedMember = null;
+  let movedGuild = null;
   if (activatingLoans.has(id)) return { ok: false, message: 'This loan is already being processed.' };
   activatingLoans.add(id);
 
@@ -122,6 +124,9 @@ async function activateLoan(loan, client) {
         : 'A roster update is already running for the destination team.');
     }
 
+    movedMember = member;
+    movedGuild = guild;
+
     const currentWeek = await GameweekState.findOneAndUpdate(
       { guildId: claimed.guildId },
       { $setOnInsert: { currentGameweek: 0 } },
@@ -129,24 +134,24 @@ async function activateLoan(loan, client) {
     );
 
     const destinationTeam = await Teams.findOne({ roleId: claimed.destinationTeamRoleId });
+    claimed.status = 'active';
+    claimed.activatedAt = new Date();
+    claimed.startedGameweek = currentWeek.currentGameweek;
+    await claimed.save();
+
     await recordTeamRelease({
       guildId: claimed.guildId,
       playerId: claimed.playerId,
       teamRoleId: claimed.originTeamRoleId,
-    });
+    }).catch(error => console.error('Could not record loan departure in transfer history:', error));
     if (destinationTeam) {
       await recordTeamSigning({
         guildId: claimed.guildId,
         playerId: claimed.playerId,
         team: destinationTeam,
         signedBy: claimed.initiatedBy,
-      });
+      }).catch(error => console.error('Could not record loan arrival in transfer history:', error));
     }
-
-    claimed.status = 'active';
-    claimed.activatedAt = new Date();
-    claimed.startedGameweek = currentWeek.currentGameweek;
-    await claimed.save();
 
     await notifyLoanParties(
       client,
@@ -158,6 +163,10 @@ async function activateLoan(loan, client) {
     return { ok: true, loan: claimed };
   } catch (error) {
     console.error('Failed to activate player loan:', error);
+    if (movedMember && movedGuild) {
+      await movedMember.roles.add(loan.originTeamRoleId, 'Rolling back failed loan activation').catch(() => {});
+      await movedMember.roles.remove(loan.destinationTeamRoleId, 'Rolling back failed loan activation').catch(() => {});
+    }
     await PlayerLoan.updateOne(
       { _id: loan._id, status: 'activating' },
       { $set: { status: 'failed' } }
@@ -282,11 +291,21 @@ async function returnLoan(loan, guild) {
       : 'A roster update is already running for the original team.');
   }
 
+  loan.status = 'completed';
+  loan.returnedAt = new Date();
+  try {
+    await loan.save();
+  } catch (error) {
+    await member.roles.add(loan.destinationTeamRoleId, 'Rolling back failed loan completion').catch(() => {});
+    await member.roles.remove(loan.originTeamRoleId, 'Rolling back failed loan completion').catch(() => {});
+    throw error;
+  }
+
   await recordTeamRelease({
     guildId: loan.guildId,
     playerId: loan.playerId,
     teamRoleId: loan.destinationTeamRoleId,
-  });
+  }).catch(error => console.error('Could not record loan departure in transfer history:', error));
   const originTeam = await Teams.findOne({ roleId: loan.originTeamRoleId });
   if (originTeam) {
     await recordTeamSigning({
@@ -294,12 +313,8 @@ async function returnLoan(loan, guild) {
       playerId: loan.playerId,
       team: originTeam,
       signedBy: loan.initiatedBy,
-    });
+    }).catch(error => console.error('Could not record loan return in transfer history:', error));
   }
-
-  loan.status = 'completed';
-  loan.returnedAt = new Date();
-  await loan.save();
   return result.count;
 }
 
