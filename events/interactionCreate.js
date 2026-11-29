@@ -11,6 +11,19 @@ module.exports = {
       return;
     }
 
+    if (interaction.isButton() && (interaction.customId.startsWith('loan_accept:') || interaction.customId.startsWith('loan_decline:'))) {
+      const { handleLoanButton } = require('../utils/loanManager');
+      try {
+        await handleLoanButton(interaction, client);
+      } catch (error) {
+        console.error('Error handling player loan approval:', error);
+        const reply = { content: 'Could not process this loan response.', flags: require('discord.js').MessageFlags.Ephemeral };
+        if (interaction.deferred || interaction.replied) await interaction.followUp(reply).catch(() => {});
+        else await interaction.reply(reply).catch(() => {});
+      }
+      return;
+    }
+
     if (interaction.isButton() && interaction.customId.startsWith('futbot_pack_buy:')) {
       const command = client.commands.get('ssp');
       if (!command?.handleButton) return;
