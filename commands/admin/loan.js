@@ -314,7 +314,7 @@ module.exports = {
         await loan.save();
         if (offerMessage) {
           await offerMessage.edit({
-            content: offerContent + '\\n\\n**CANCELLED:** The offer could not be delivered to everyone involved. No team roles were changed.',
+            embeds: [await buildLoanEmbed(loan, client, { title: 'LOAN OFFER CANCELLED', statusNote: 'The offer could not be delivered to everyone involved. No team roles were changed.' })],
             allowedMentions: { parse: [] },
           }).catch(() => {});
           await offerMessage.edit({ components: [] }).catch(() => {});
