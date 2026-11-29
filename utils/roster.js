@@ -53,7 +53,20 @@ async function withRosterSlot(guild, teamRoleId, action, options = {}) {
   }
 }
 
+async function getRosterCount(guild, teamRoleId) {
+  await getGuildMembers(guild);
+  const role = await guild.roles.fetch(teamRoleId);
+  if (!role) throw new Error(`Team role ${teamRoleId} could not be found.`);
+  const outgoingLoans = await PlayerLoan.countDocuments({
+    guildId: guild.id,
+    originTeamRoleId: teamRoleId,
+    status: { $in: ['active', 'activating'] },
+  });
+  return role.members.size + outgoingLoans;
+}
+
 module.exports = {
   ROSTER_MAX,
   withRosterSlot,
+  getRosterCount,
 };
