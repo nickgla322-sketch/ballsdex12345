@@ -8,7 +8,8 @@ module.exports = {
   ],
 
   ADD_TEAM_ROLE: [
-       "1374495054231638107" // [President]
+    "1374495054231638107", // [President]
+    "1561183666976202832"  // Additional add-team permission
   ],
 
   REMOVE_TEAM_ROLE: [
