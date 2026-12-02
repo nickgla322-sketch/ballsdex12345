@@ -16,6 +16,14 @@ module.exports = {
     "1374495054231638107"  // [President]
   ],
 
+  TEAM_SWAP_ROLE: [
+    "1374495054231638107" // [President]
+  ],
+
+  RENAME_TEAM_ROLE: [
+    "1374495054231638107" // [President]
+  ],
+
   APPOINT_ROLE: [
     "1374495064901812285", // [Board of Directors]
     "1374495059470188636", // [Vice President]
