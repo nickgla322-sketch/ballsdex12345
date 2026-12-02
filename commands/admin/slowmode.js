@@ -1,5 +1,6 @@
 const { SlashCommandBuilder, MessageFlags, PermissionsBitField } = require('discord.js');
 const { logModerationAction } = require('../../utils/moderationLogger');
+const ExtendedSlowmode = require('../../models/extendedSlowmode');
 
 const ALLOWED_ROLE_IDS = [
   '1374495097961578656',
@@ -8,15 +9,18 @@ const ALLOWED_ROLE_IDS = [
   '1561183666976202832',
 ];
 
+const NATIVE_MAX_SECONDS = 21600;
+const MAX_SECONDS = 86400;
+
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('slowmode')
     .setDescription('Set the slowmode cooldown for the current channel.')
     .addIntegerOption(option =>
       option.setName('seconds')
-        .setDescription('Slowmode cooldown in seconds (0 disables slowmode).')
+        .setDescription('Slowmode cooldown in seconds (0 disables slowmode; max 24 hours).')
         .setMinValue(0)
-        .setMaxValue(21600)
+        .setMaxValue(MAX_SECONDS)
         .setRequired(true))
     .setDefaultMemberPermissions(null),
 
@@ -47,18 +51,41 @@ module.exports = {
     }
 
     const botMember = interaction.guild.members.me;
-    if (!botMember || !channel.permissionsFor(botMember)?.has(PermissionsBitField.Flags.ManageChannels)) {
+    const botPermissions = botMember && channel.permissionsFor(botMember);
+    if (!botPermissions?.has(PermissionsBitField.Flags.ManageChannels)) {
       return interaction.reply({
         content: 'I need the Manage Channels permission in this channel to change its slowmode.',
         flags: MessageFlags.Ephemeral,
       });
     }
 
+    if (seconds > NATIVE_MAX_SECONDS && !botPermissions.has(PermissionsBitField.Flags.ManageMessages)) {
+      return interaction.reply({
+        content: 'For slowmode longer than 6 hours, I also need the Manage Messages permission so I can remove messages sent before the cooldown ends.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
     try {
-      await channel.setRateLimitPerUser(
-        seconds,
-        `Slowmode changed by ${interaction.user.tag}`,
-      );
+      if (seconds > NATIVE_MAX_SECONDS) {
+        // Discord's native limit is 6 hours. Longer durations are enforced by
+        // the messageCreate handler and persisted in MongoDB across restarts.
+        await channel.setRateLimitPerUser(0, `Extended slowmode configured by ${interaction.user.tag}`);
+        await ExtendedSlowmode.findOneAndUpdate(
+          { guildId: interaction.guild.id, channelId: channel.id },
+          { $set: { seconds, updatedBy: interaction.user.id } },
+          { upsert: true, new: true, setDefaultsOnInsert: true },
+        );
+      } else {
+        await channel.setRateLimitPerUser(
+          seconds,
+          `Slowmode changed by ${interaction.user.tag}`,
+        );
+        await ExtendedSlowmode.deleteOne({
+          guildId: interaction.guild.id,
+          channelId: channel.id,
+        });
+      }
 
       await logModerationAction({
         guildId: interaction.guild.id,
@@ -71,7 +98,9 @@ module.exports = {
 
       const setting = seconds === 0
         ? 'Slowmode has been disabled.'
-        : `Slowmode is now **${seconds} seconds**.`;
+        : seconds > NATIVE_MAX_SECONDS
+          ? `Extended slowmode is now **${seconds} seconds** (${(seconds / 3600).toFixed(2)} hours). I will enforce this cooldown even though Discord's native limit is 6 hours.`
+          : `Slowmode is now **${seconds} seconds**.`;
 
       return interaction.reply({
         content: `Updated slowmode for this channel (<#${channel.id}>). ${setting}`,
