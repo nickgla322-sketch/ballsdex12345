@@ -6,7 +6,7 @@ const {
   MessageFlags,
 } = require('discord.js');
 
-const { ADD_TEAM_ROLE } = require('../../utils/permissions');
+const { RENAME_TEAM_ROLE } = require('../../utils/permissions');
 const { logAction } = require('../../utils/logger');
 
 const Teams = require('../../models/teams');
@@ -14,7 +14,7 @@ const Staffs = require('../../models/staffs');
 
 function hasPermission(interaction) {
   const allowedRoles = (
-    Array.isArray(ADD_TEAM_ROLE) ? ADD_TEAM_ROLE : [ADD_TEAM_ROLE]
+    Array.isArray(RENAME_TEAM_ROLE) ? RENAME_TEAM_ROLE : [RENAME_TEAM_ROLE]
   ).filter(Boolean);
 
   return allowedRoles.some(roleId =>
