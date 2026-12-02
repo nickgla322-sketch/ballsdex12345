@@ -2,7 +2,7 @@ const { SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('discord.js'
 const { logModerationAction } = require('../../utils/moderationLogger');
 const { getActiveRateLimit, recordRateEvent } = require('../../utils/moderationRateLimiter');
 
-const FULL_STAFF_MANAGEMENT_ROLE_IDS = ['1374495075819847680', '1561183666976202832'];
+const FULL_STAFF_MANAGEMENT_ROLE_IDS = ['1374495075819847680', '1561183666976202832', '1374495070157406219', '1374495064901812285', '1374495059470188636', '1374495054231638107'];
 const VICE_PRESIDENT_ROLE_ID = '1374495059470188636';
 const MOD_OVERSEER_ROLE_ID = '1374495087509114901';
 const MEDIA_OVERSEER_ROLE_ID = '1374495108224909455';
