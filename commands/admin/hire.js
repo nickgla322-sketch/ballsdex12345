@@ -11,6 +11,12 @@ const MODERATION_RANK_ROLE_IDS = [
   '1374495092521566260',
 ];
 const MEDIA_RANK_ROLE_IDS = ['1374495118794555433', '1374495113396486234'];
+const GOVERNANCE_HIRE_PERMISSIONS = {
+  '1374495075819847680': ['1374495064901812285', '1374495059470188636'], // League Coordinator: Board, VP
+  '1374495070157406219': ['1374495059470188636'], // Executive Director: VP
+  '1374495064901812285': ['1374495059470188636'], // Board of Directors: VP
+};
+const GOVERNANCE_ROLE_IDS = Object.keys(GOVERNANCE_HIRE_PERMISSIONS);
 const STAFF_RANKS = [
   { name: 'Trial Moderator', value: 'trial_mod', roleId: '1374495103049269298' },
   { name: 'Moderator', value: 'mod', roleId: '1374495097961578656' },
@@ -20,6 +26,9 @@ const STAFF_RANKS = [
   { name: 'Media', value: 'media', roleId: '1374495113396486234' },
   { name: 'Media Overseer', value: 'media_overseer', roleId: '1374495108224909455' },
   { name: 'Stats Committee', value: 'stats_committee', roleId: '1374495123647369279' },
+  { name: 'League Coordinator', value: 'league_coordinator', roleId: '1374495075819847680' },
+  { name: 'Executive Director', value: 'executive_director', roleId: '1374495070157406219' },
+  { name: 'Board of Directors', value: 'board_of_directors', roleId: '1374495064901812285' },
 ];
 const LOG_CHANNEL_ID = '1374495742151884810';
 
@@ -48,7 +57,10 @@ module.exports = {
     const hasFullAccess = moderator.roles.cache.some(role => FULL_STAFF_MANAGEMENT_ROLE_IDS.includes(role.id));
     const hasModOverseerAccess = moderator.roles.cache.has(MOD_OVERSEER_ROLE_ID);
     const hasMediaOverseerAccess = moderator.roles.cache.has(MEDIA_OVERSEER_ROLE_ID);
-    if (!hasFullAccess && !hasModOverseerAccess && !hasMediaOverseerAccess) {
+    const hasGovernanceAccess = moderator.roles.cache.some(role =>
+      Object.values(GOVERNANCE_HIRE_PERMISSIONS).some(allowed => allowed.includes(role.id))
+    );
+    if (!hasFullAccess && !hasModOverseerAccess && !hasMediaOverseerAccess && !hasGovernanceAccess) {
       return interaction.reply({ content: 'You do not have permission to use this command.', flags: MessageFlags.Ephemeral });
     }
     if (await getActiveRateLimit(interaction.guild.id, interaction.user.id, 'staff_management')) {
@@ -59,9 +71,12 @@ module.exports = {
     const rank = STAFF_RANKS.find(item => item.value === interaction.options.getString('rank', true));
     const reason = interaction.options.getString('reason', true).trim();
     if (!rank) return interaction.reply({ content: 'That staff rank is not valid.', flags: MessageFlags.Ephemeral });
-    const canHireRank = hasFullAccess ||
-      (hasModOverseerAccess && MODERATION_RANK_ROLE_IDS.includes(rank.roleId)) ||
-      (hasMediaOverseerAccess && MEDIA_RANK_ROLE_IDS.includes(rank.roleId));
+    const governanceAllowedRoles = GOVERNANCE_HIRE_PERMISSIONS[rank.roleId];
+    const canHireRank = governanceAllowedRoles
+      ? moderator.roles.cache.some(role => governanceAllowedRoles.includes(role.id))
+      : hasFullAccess ||
+        (hasModOverseerAccess && MODERATION_RANK_ROLE_IDS.includes(rank.roleId)) ||
+        (hasMediaOverseerAccess && MEDIA_RANK_ROLE_IDS.includes(rank.roleId));
     if (!canHireRank) {
       return interaction.reply({ content: 'You do not have permission to hire that staff rank.', flags: MessageFlags.Ephemeral });
     }
