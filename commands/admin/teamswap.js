@@ -8,7 +8,7 @@ const {
   MessageFlags,
 } = require('discord.js');
 
-const { ADD_TEAM_ROLE } = require('../../utils/permissions');
+const { TEAM_SWAP_ROLE } = require('../../utils/permissions');
 const { logAction } = require('../../utils/logger');
 const Divisions = require('../../models/divisions');
 const Teams = require('../../models/teams');
@@ -20,7 +20,7 @@ module.exports = {
 
   async execute(interaction, client) {
     const allowedRoles = (
-      Array.isArray(ADD_TEAM_ROLE) ? ADD_TEAM_ROLE : [ADD_TEAM_ROLE]
+      Array.isArray(TEAM_SWAP_ROLE) ? TEAM_SWAP_ROLE : [TEAM_SWAP_ROLE]
     ).filter(Boolean);
 
     if (!allowedRoles.some(roleId => interaction.member.roles.cache.has(roleId))) {
