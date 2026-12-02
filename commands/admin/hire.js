@@ -3,6 +3,8 @@ const { logModerationAction } = require('../../utils/moderationLogger');
 const { getActiveRateLimit, recordRateEvent } = require('../../utils/moderationRateLimiter');
 
 const FULL_STAFF_MANAGEMENT_ROLE_IDS = ['1374495075819847680', '1561183666976202832'];
+const EXECUTIVE_DIRECTOR_ROLE_ID = '1374495070157406219';
+const VICE_PRESIDENT_ROLE_ID = '1374495059470188636';
 const MOD_OVERSEER_ROLE_ID = '1374495087509114901';
 const MEDIA_OVERSEER_ROLE_ID = '1374495108224909455';
 const MODERATION_RANK_ROLE_IDS = [
@@ -55,12 +57,14 @@ module.exports = {
       return interaction.reply({ content: 'You do not have permission to use this command.', flags: MessageFlags.Ephemeral });
     }
     const hasFullAccess = moderator.roles.cache.some(role => FULL_STAFF_MANAGEMENT_ROLE_IDS.includes(role.id));
+    const isExecutiveDirector = moderator.roles.cache.has(EXECUTIVE_DIRECTOR_ROLE_ID);
+    const isVicePresident = moderator.roles.cache.has(VICE_PRESIDENT_ROLE_ID);
     const hasModOverseerAccess = moderator.roles.cache.has(MOD_OVERSEER_ROLE_ID);
     const hasMediaOverseerAccess = moderator.roles.cache.has(MEDIA_OVERSEER_ROLE_ID);
     const hasGovernanceAccess = moderator.roles.cache.some(role =>
       Object.values(GOVERNANCE_HIRE_PERMISSIONS).some(allowed => allowed.includes(role.id))
     );
-    if (!hasFullAccess && !hasModOverseerAccess && !hasMediaOverseerAccess && !hasGovernanceAccess) {
+    if (!hasFullAccess && !isExecutiveDirector && !isVicePresident && !hasModOverseerAccess && !hasMediaOverseerAccess && !hasGovernanceAccess) {
       return interaction.reply({ content: 'You do not have permission to use this command.', flags: MessageFlags.Ephemeral });
     }
     if (await getActiveRateLimit(interaction.guild.id, interaction.user.id, 'staff_management')) {
@@ -73,8 +77,8 @@ module.exports = {
     if (!rank) return interaction.reply({ content: 'That staff rank is not valid.', flags: MessageFlags.Ephemeral });
     const governanceAllowedRoles = GOVERNANCE_HIRE_PERMISSIONS[rank.roleId];
     const canHireRank = governanceAllowedRoles
-      ? moderator.roles.cache.some(role => governanceAllowedRoles.includes(role.id))
-      : hasFullAccess ||
+      ? isVicePresident || moderator.roles.cache.some(role => governanceAllowedRoles.includes(role.id))
+      : isVicePresident || isExecutiveDirector || hasFullAccess ||
         (hasModOverseerAccess && MODERATION_RANK_ROLE_IDS.includes(rank.roleId)) ||
         (hasMediaOverseerAccess && MEDIA_RANK_ROLE_IDS.includes(rank.roleId));
     if (!canHireRank) {
