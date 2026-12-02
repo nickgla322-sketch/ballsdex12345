@@ -11,7 +11,8 @@ module.exports = {
   ADD_TEAM_ROLE: [
     "1374495054231638107", // President
     "1561183666976202832", // High Rank
-    "1374495059470188636"  // Vice President
+    "1374495059470188636", // Vice President
+    "1374495087509114901"  // Mod Overseer
   ],
 
   REMOVE_TEAM_ROLE: [
@@ -66,7 +67,6 @@ module.exports = {
     "1374495064901812285", // [Board of Directors]
     "1374495059470188636", // [Vice President]
     "1374495054231638107", // [President]
-    "1374495075819847680", // [League Coordinator]
     "1374495070157406219"  // [Director]
   ],
 
