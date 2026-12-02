@@ -5,6 +5,7 @@ const { getActiveRateLimit, recordRateEvent } = require('../../utils/moderationR
 const FULL_STAFF_MANAGEMENT_ROLE_IDS = ['1374495075819847680', '1561183666976202832', '1374495070157406219', '1374495064901812285', '1374495059470188636', '1374495054231638107'];
 const EXECUTIVE_DIRECTOR_ROLE_ID = '1374495070157406219';
 const VICE_PRESIDENT_ROLE_ID = '1374495059470188636';
+const PRESIDENT_ROLE_ID = '1374495054231638107';
 const MOD_OVERSEER_ROLE_ID = '1374495087509114901';
 const MEDIA_OVERSEER_ROLE_ID = '1374495108224909455';
 const MODERATION_RANK_ROLE_IDS = [
@@ -59,6 +60,7 @@ module.exports = {
     const hasFullAccess = moderator.roles.cache.some(role => FULL_STAFF_MANAGEMENT_ROLE_IDS.includes(role.id));
     const isExecutiveDirector = moderator.roles.cache.has(EXECUTIVE_DIRECTOR_ROLE_ID);
     const isVicePresident = moderator.roles.cache.has(VICE_PRESIDENT_ROLE_ID);
+    const isPresident = moderator.roles.cache.has(PRESIDENT_ROLE_ID);
     const hasModOverseerAccess = moderator.roles.cache.has(MOD_OVERSEER_ROLE_ID);
     const hasMediaOverseerAccess = moderator.roles.cache.has(MEDIA_OVERSEER_ROLE_ID);
     const hasGovernanceAccess = moderator.roles.cache.some(role =>
@@ -77,8 +79,8 @@ module.exports = {
     if (!rank) return interaction.reply({ content: 'That staff rank is not valid.', flags: MessageFlags.Ephemeral });
     const governanceAllowedRoles = GOVERNANCE_HIRE_PERMISSIONS[rank.roleId];
     const canHireRank = governanceAllowedRoles
-      ? isVicePresident || moderator.roles.cache.some(role => governanceAllowedRoles.includes(role.id))
-      : isVicePresident || isExecutiveDirector || hasFullAccess ||
+      ? isPresident || isVicePresident || moderator.roles.cache.some(role => governanceAllowedRoles.includes(role.id))
+      : isPresident || isVicePresident || isExecutiveDirector || hasFullAccess ||
         (hasModOverseerAccess && MODERATION_RANK_ROLE_IDS.includes(rank.roleId)) ||
         (hasMediaOverseerAccess && MEDIA_RANK_ROLE_IDS.includes(rank.roleId));
     if (!canHireRank) {
