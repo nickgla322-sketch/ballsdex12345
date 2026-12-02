@@ -2,7 +2,7 @@ const { SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('discord.js'
 const Warnings = require('../../models/warnings');
 const { logModerationAction } = require('../../utils/moderationLogger');
 
-const EDIT_ROLE_ID = '1374495054231638107';
+const EDIT_ROLE_IDS = ['1374495054231638107', '1374495059470188636']; // President, Vice President
 const LOG_CHANNEL_ID = '1374495867691597976';
 
 module.exports = {
@@ -28,7 +28,7 @@ module.exports = {
 
   async execute(interaction, client) {
     const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
-    if (!member?.roles.cache.has(EDIT_ROLE_ID)) {
+    if (!member || !EDIT_ROLE_IDS.some(roleId => member.roles.cache.has(roleId))) {
       return interaction.reply({ content: 'You do not have permission to use this command.', flags: MessageFlags.Ephemeral });
     }
 
