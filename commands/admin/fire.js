@@ -4,6 +4,7 @@ const { getActiveRateLimit, recordRateEvent } = require('../../utils/moderationR
 
 const FULL_STAFF_MANAGEMENT_ROLE_IDS = ['1374495075819847680', '1561183666976202832', '1374495070157406219', '1374495064901812285', '1374495059470188636', '1374495054231638107'];
 const VICE_PRESIDENT_ROLE_ID = '1374495059470188636';
+const PRESIDENT_ROLE_ID = '1374495054231638107';
 const MOD_OVERSEER_ROLE_ID = '1374495087509114901';
 const MEDIA_OVERSEER_ROLE_ID = '1374495108224909455';
 const MEDIA_RANK_ROLE_IDS = ['1374495118794555433', '1374495113396486234'];
@@ -50,6 +51,7 @@ module.exports = {
     }
     const hasFullAccess = moderator.roles.cache.some(role => FULL_STAFF_MANAGEMENT_ROLE_IDS.includes(role.id));
     const isVicePresident = moderator.roles.cache.has(VICE_PRESIDENT_ROLE_ID);
+    const isPresident = moderator.roles.cache.has(PRESIDENT_ROLE_ID);
     const hasModOverseerAccess = moderator.roles.cache.has(MOD_OVERSEER_ROLE_ID);
     const hasMediaOverseerAccess = moderator.roles.cache.has(MEDIA_OVERSEER_ROLE_ID);
     const hasGovernanceAccess = moderator.roles.cache.some(role =>
@@ -73,9 +75,9 @@ module.exports = {
       if (!target.roles.cache.has(item.roleId)) return false;
       const governanceAllowedRoles = GOVERNANCE_FIRE_PERMISSIONS[item.roleId];
       if (governanceAllowedRoles) {
-        return isVicePresident || moderator.roles.cache.some(role => governanceAllowedRoles.includes(role.id));
+        return isPresident || isVicePresident || moderator.roles.cache.some(role => governanceAllowedRoles.includes(role.id));
       }
-      return isVicePresident || hasFullAccess ||
+      return isPresident || isVicePresident || hasFullAccess ||
         (hasModOverseerAccess && MODERATION_RANK_ROLE_IDS.includes(item.roleId)) ||
         (hasMediaOverseerAccess && MEDIA_RANK_ROLE_IDS.includes(item.roleId));
     });
