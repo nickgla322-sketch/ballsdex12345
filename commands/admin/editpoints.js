@@ -2,7 +2,7 @@ const { SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('discord.js'
 const Warnings = require('../../models/warnings');
 const { logModerationAction } = require('../../utils/moderationLogger');
 
-const EDIT_ROLE_IDS = ['1374495054231638107', '1374495059470188636']; // President, Vice President
+const EDIT_ROLE_IDS = ['1374495054231638107', '1374495059470188636', '1374495087509114901', '1374495075819847680']; // President, Vice President, Mod Overseer, League Coordinator
 const LOG_CHANNEL_ID = '1374495867691597976';
 
 module.exports = {
