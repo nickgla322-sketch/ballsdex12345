@@ -181,7 +181,7 @@ module.exports = {
 
     // A string ID is used instead of a Discord user option so departed
     // members can still be targeted.
-    if (!/^\\d{17,20}$/.test(userId)) {
+    if (!/^\d{17,20}$/.test(userId)) {
       return interaction.reply({
         content: 'Please provide a valid Discord user ID (17–20 digits).',
         flags: MessageFlags.Ephemeral,
