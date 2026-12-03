@@ -136,10 +136,10 @@ module.exports = {
   data: new SlashCommandBuilder()
     .setName('sack')
     .setDescription('Remove a staff member from their management position')
-    .addUserOption(opt =>
+    .addStringOption(opt =>
       opt
         .setName('user')
-        .setDescription('Staff member to sack')
+        .setDescription('Staff member Discord user ID (works even if they left)')
         .setRequired(true)
     ),
 
@@ -177,7 +177,18 @@ module.exports = {
       });
     }
 
-    const user = interaction.options.getUser('user');
+    const userId = interaction.options.getString('user').trim();
+
+    // A string ID is used instead of a Discord user option so departed
+    // members can still be targeted.
+    if (!/^\\d{17,20}$/.test(userId)) {
+      return interaction.reply({
+        content: 'Please provide a valid Discord user ID (17–20 digits).',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
+
+    const user = { id: userId };
 
     if (user.id === actorId) {
       return interaction.reply({
@@ -350,17 +361,11 @@ async function sackStaff(interaction, client, user, staffEntry) {
 
     const staffRoleId = getStaffRoleId(staffEntry.position);
 
-    let member;
-
-    try {
-      member = await interaction.guild.members.fetch(user.id);
-    } catch {
-      return interaction.editReply({
-        content:
-          'This user could not be found in the server. No changes were made.',
-        components: [],
-      });
-    }
+    // The user may have left the server. Their database staff record
+    // must still be removable; role cleanup is only possible for members.
+    const member = await interaction.guild.members
+      .fetch(user.id)
+      .catch(() => null);
 
     const staffRoleIds = (
       Array.isArray(staffRoleId) ? staffRoleId : [staffRoleId]
@@ -375,7 +380,7 @@ async function sackStaff(interaction, client, user, staffEntry) {
 
     // Remove the hierarchy role first. If Discord rejects this operation,
     // retain the database record so the position can be retried safely.
-    if (!remainingPosition) {
+    if (member && !remainingPosition) {
       for (const roleId of staffRoleIds) {
         if (member.roles.cache.has(roleId)) {
           await member.roles.remove(
@@ -451,9 +456,11 @@ async function sackStaff(interaction, client, user, staffEntry) {
 
     const recentSackCount = getActiveSacks(actorId).length;
 
-    let response =
-      `<@${user.id}> has been removed from the **${pretty(staffEntry.position)}** ` +
-      `position at **${team.name}**. They remain on the team.`;
+    let response = member
+      ? `<@${user.id}> has been removed from the **${pretty(staffEntry.position)}** ` +
+        `position at **${team.name}**. They remain on the team.`
+      : `<@${user.id}>'s **${pretty(staffEntry.position)}** record at **${team.name}** ` +
+        'has been removed. The user is no longer in the server, so no Discord roles needed changing.';
 
     if (newCooldownExpiry) {
       response +=
