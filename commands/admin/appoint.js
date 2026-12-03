@@ -283,12 +283,22 @@ module.exports = {
               });
 
               if (existing) {
-                return interaction.editReply({
-                  content:
-                    `This team already has a **${pretty(position)}**. ` +
-                    'Use /sack first.',
-                  components: [],
-                });
+                // A staff record can outlive its Discord member if they leave.
+                // Clear that orphaned record so the position can be filled again.
+                const existingMember = await interaction.guild.members
+                  .fetch(existing.userId)
+                  .catch(() => null);
+
+                if (!existingMember) {
+                  await Staffs.deleteOne({ _id: existing._id });
+                } else {
+                  return interaction.editReply({
+                    content:
+                      `This team already has a **${pretty(position)}**. ` +
+                      'Use /sack first.',
+                    components: [],
+                  });
+                }
               }
 
               // Prevent appointing someone who is already staff elsewhere
