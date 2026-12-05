@@ -482,71 +482,61 @@ async function initialize(client) {
   const ran = await withPickupLock('pickup-initialize', async () => {
     const channel = await mainChannel(client);
     let session = await PickupQueue.findOne({ key: 'main' });
+
     if (!session) {
       session = await PickupQueue.create({
-        key: 'main', guildId: channel.guildId, channelId: channel.id,
-        status: 'waiting', entries: [], activityLogs: [], teams: [], lastActivityAt: new Date(),
+        key: 'main',
+        guildId: channel.guildId,
+        channelId: channel.id,
+        status: 'waiting',
+        entries: [],
+        activityLogs: [],
+        teams: [],
+        lastActivityAt: new Date(),
       });
     }
 
-    // Reuse the saved queue/status post whenever possible. A restart must not
-    // clear the queue, delete its thread, or blindly publish another message.
-    let canonicalMessage = null;
-    if (session.queueMessageId) {
-      canonicalMessage = await channel.messages.fetch(session.queueMessageId).catch(() => null);
-    }
-
-    if (session.status === 'waiting') {
-      if (!canonicalMessage) {
-        const existing = await findPickupPost(channel, client, ['Pickup Queue']);
-        canonicalMessage = existing[0] || null;
-      }
-      if (canonicalMessage) {
-        await PickupQueue.updateOne({ _id: session._id }, { $set: { queueMessageId: canonicalMessage.id, channelId: channel.id, guildId: channel.guildId } });
-        session.queueMessageId = canonicalMessage.id;
-        await canonicalMessage.edit({
-          content: null,
-          embeds: [queueEmbed(session)],
-          components: [queueButtons()],
-          allowedMentions: { parse: [] },
+    // Every process restart starts a completely fresh pickup cycle. This also
+    // recovers from a scrim thread that was manually deleted while the bot was offline.
+    if (session.threadId) {
+      const oldThread = await client.channels.fetch(session.threadId).catch(() => null);
+      if (oldThread && typeof oldThread.delete === 'function') {
+        await oldThread.delete('Resetting pickup session after bot restart').catch(error => {
+          console.warn('[Pickup] Could not delete previous scrim thread:', error.message);
         });
-      } else {
-        session.queueMessageId = null;
-        await postQueue(client, session);
-        session = await PickupQueue.findById(session._id);
-        canonicalMessage = session?.queueMessageId ? await channel.messages.fetch(session.queueMessageId).catch(() => null) : null;
-      }
-    } else {
-      const activeMessageId = session.activeStatusMessageId || session.queueMessageId;
-      if (activeMessageId) canonicalMessage = await channel.messages.fetch(activeMessageId).catch(() => null);
-      if (!canonicalMessage) {
-        const existing = await findPickupPost(channel, client, ['PICKUP CURRENTLY IN PROGRESS']);
-        canonicalMessage = existing[0] || null;
-      }
-      if (canonicalMessage) {
-        await canonicalMessage.edit({
-          content: null,
-          embeds: [currentPickupEmbed(session)],
-          components: [],
-          allowedMentions: { parse: [] },
-        });
-        await PickupQueue.updateOne({ _id: session._id }, { $set: { queueMessageId: canonicalMessage.id, activeStatusMessageId: canonicalMessage.id } });
-      } else {
-        canonicalMessage = await channel.send({ embeds: [currentPickupEmbed(session)], components: [], allowedMentions: { parse: [] } });
-        await PickupQueue.updateOne({ _id: session._id }, { $set: { queueMessageId: canonicalMessage.id, activeStatusMessageId: canonicalMessage.id } });
-      }
-
-      if (session.status === 'high_rank') {
-        let thread = session.threadId ? await client.channels.fetch(session.threadId).catch(() => null) : null;
-        if (!thread) {
-          await PickupQueue.updateOne({ _id: session._id }, { $set: { threadId: null } });
-          session.threadId = null;
-          await createHostingThread(client, session);
-        }
       }
     }
 
-    await cleanupDuplicatePickupPosts(channel, client, canonicalMessage?.id || session.queueMessageId || null);
+    // Remove every previous bot-authored post from the pickup channel so stale
+    // queue embeds, in-progress notices, and join pings cannot remain visible.
+    await deleteBotMessagesInPickupChannel(client, channel);
+
+    const reset = await PickupQueue.findOneAndUpdate(
+      { _id: session._id },
+      {
+        $set: {
+          status: 'waiting',
+          entries: [],
+          activityLogs: [],
+          lastActivityAt: new Date(),
+          teams: [],
+          threadId: null,
+          threadCreatedAt: null,
+          highRankDeadlineAt: null,
+          activeStatusMessageId: null,
+          hostingMessageId: null,
+          hostUserId: null,
+          noHostVotes: [],
+          queueMessageId: null,
+          channelId: channel.id,
+          guildId: channel.guildId,
+        },
+      },
+      { new: true },
+    );
+
+    await postQueue(client, reset);
+    console.log('[Pickup] Restart cleanup complete. A fresh pickup queue is now active.');
   }, 120000);
 
   if (!ran) {
