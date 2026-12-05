@@ -1003,22 +1003,13 @@ async function handleMessage(message) {
           await message.reply({ content: 'Please reply directly to the game-ended prompt with **gameended**.', allowedMentions: { parse: [] } });
           return;
         }
-        // The high-rank game-ended prompt is posted when hosting is claimed,
-        // before the PS link exists. Only count votes after the host has posted
-        // the PS link; do not require the gamestarted majority timer to be set.
-        const latestBeforeVote = await PickupQueue.findById(session._id);
-        if (!latestBeforeVote?.hostReadyAt) {
-          await message.reply({
-            content: 'The game-ended vote will count once the host has posted the private server link and the players can join.',
-            allowedMentions: { parse: [] },
-          });
-          return;
-        }
+        // Count game-ended votes whenever a player replies to the active
+        // pickup's game-ended prompt. The prompt itself establishes the context;
+        // do not gate this on PS-link or gamestarted timestamps.
         const vote = await PickupQueue.findOneAndUpdate(
           {
             _id: session._id,
             status: 'active',
-            hostReadyAt: { $ne: null },
             gameEndedPromptMessageId: session.gameEndedPromptMessageId,
             gameEndedVotes: { $ne: message.author.id },
           },
@@ -1031,7 +1022,7 @@ async function handleMessage(message) {
             await message.reply({ content: 'You have already voted that the game ended.', allowedMentions: { parse: [] } });
           } else {
             await message.reply({
-              content: 'This game-ended vote could not be counted. Please make sure the pickup is still active and reply directly to the current game-ended prompt.',
+              content: 'This game-ended vote could not be counted because this pickup is no longer active.',
               allowedMentions: { parse: [] },
             });
           }
