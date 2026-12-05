@@ -358,6 +358,7 @@ async function finishPickup(client, session, noHost = false, customNotice = null
       hostLinkDeadlineAt: null,
       hostAnnouncementMessageId: null,
       hostTimeoutMessageId: null,
+      hostReminderSentAt: null,
       noHostVotes: [], queueMessageId: null,
     } },
     { new: true },
@@ -384,6 +385,7 @@ async function activateHost(client, session, userId, sourceStatus) {
       hostLinkDeadlineAt: new Date(Date.now() + HOST_LINK_WAIT),
       hostAnnouncementMessageId: null,
       hostTimeoutMessageId: null,
+      hostReminderSentAt: null,
     } },
     { new: true },
   );
@@ -548,6 +550,32 @@ async function tick(client) {
     if (session.status === 'high_rank' && session.highRankDeadlineAt && Date.now() >= new Date(session.highRankDeadlineAt).getTime()) {
       await enterHostVote(client, session);
       return;
+    }
+    if (session.status === 'active' && session.hostLinkDeadlineAt &&
+        Date.now() >= new Date(session.hostLinkDeadlineAt).getTime() && !session.hostReminderSentAt) {
+      const claimedReminder = await PickupQueue.findOneAndUpdate(
+        { _id: session._id, status: 'active', hostUserId: session.hostUserId, hostLinkDeadlineAt: session.hostLinkDeadlineAt, hostReminderSentAt: null },
+        { $set: { hostReminderSentAt: new Date() } },
+        { new: true },
+      );
+      if (claimedReminder) {
+        const thread = await client.channels.fetch(claimedReminder.threadId).catch(() => null);
+        if (thread && thread.isTextBased()) {
+          const players = claimedReminder.entries.map(entry => '<@' + entry.userId + '>').join(' ');
+          try {
+            await thread.send({
+              content: players + '\nDid the host send the PS? If no, say **nohost**. If yes, respond to this message with **yeshost**.',
+              allowedMentions: { users: claimedReminder.entries.map(entry => entry.userId) },
+            });
+          } catch (error) {
+            await PickupQueue.updateOne(
+              { _id: claimedReminder._id, status: 'active', hostUserId: claimedReminder.hostUserId },
+              { $set: { hostReminderSentAt: null } },
+            );
+            throw error;
+          }
+        }
+      }
     }
     // The nohost instructions are posted immediately when a host is elected.
     // Keep the deadline in the session so early nohost replies are rejected.
