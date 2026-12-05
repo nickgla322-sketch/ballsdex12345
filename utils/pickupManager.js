@@ -470,7 +470,7 @@ async function createHostingThread(client, session) {
   const hostEmbed = new EmbedBuilder()
     .setColor(0xf1c40f)
     .setTitle('High Rank Hosting')
-    .setDescription('A high rank has **1 minute** to claim hosting. Click **Host** if you can host the scrim and send the private server (PS) link. If nobody claims it within one minute, the players can decide who will host.')
+    .setDescription('A high rank has **1 minute** to claim hosting. Click **Host** if you can host the scrim and send the private server (PS) link. If no high rank claims hosting within one minute, the players will decide who can host.')
     .addFields({ name: 'Match format', value: '2v1 • One 10-minute game' })
     .setTimestamp();
   const hostButton = new ActionRowBuilder().addComponents(
