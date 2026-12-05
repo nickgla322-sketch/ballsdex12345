@@ -1032,9 +1032,10 @@ async function handleMessage(message) {
             { new: true },
           );
           if (scheduled) {
+            const players = scheduled.entries.map(entry => '<@' + entry.userId + '>').join(' ');
             await message.channel.send({
-              content: 'More than half of the players confirmed the game started. This channel will close in 25 minutes.',
-              allowedMentions: { parse: [] },
+              content: players + '\nMore than half of the players confirmed the game started. Play **one 10-minute game**, with a few extra minutes if you want. This pickup channel will automatically close in **25 minutes**, and then a new pickup queue will be posted.',
+              allowedMentions: { users: scheduled.entries.map(entry => entry.userId) },
             });
           }
         }
