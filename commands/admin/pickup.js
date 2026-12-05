@@ -88,7 +88,7 @@ function buildQueueEmbed(queue) {
     const members = queue.entries.filter(entry => entry.position === position);
     return members.length
       ? members.map(entry => `<@${entry.userId}>`).join('\n')
-      : '—';
+      : '-';
   };
 
   const embed = new EmbedBuilder()
@@ -116,14 +116,14 @@ function buildTeamsEmbed(teams) {
     const midfielders = team.entries.filter(entry => entry.position === 'Midfielder/Defender');
     return [
       `**GK:** <@${goalkeeper.userId}>`,
-      `**Midfielders/Defenders:** ${midfielders.map(entry => `<@${entry.userId}>`).join(', ') || '—'}`,
-      `**Attackers:** ${attackers.map(entry => `<@${entry.userId}>`).join(', ') || '—'}`,
+      `**Midfielders/Defenders:** ${midfielders.map(entry => `<@${entry.userId}>`).join(', ') || '-'}`,
+      `**Attackers:** ${attackers.map(entry => `<@${entry.userId}>`).join(', ') || '-'}`,
     ].join('\n');
   };
 
   return new EmbedBuilder()
     .setColor(0x2ecc71)
-    .setTitle(TEST_MODE ? 'Pickup Test Teams — Random Draw' : 'Pickup Teams — Random Draw')
+    .setTitle(TEST_MODE ? 'Pickup Test Teams - Random Draw' : 'Pickup Teams - Random Draw')
     .addFields(
       { name: '🔵 Team 1', value: formatTeam(teams[0]), inline: true },
       { name: '🔴 Team 2', value: formatTeam(teams[1]), inline: true },
@@ -372,8 +372,8 @@ async function handlePickupSelect(interaction) {
   return interaction.update({
     content: finalQueue.status === 'completed'
       ? TEST_MODE
-        ? 'You joined the queue! The 4 test players are in — teams have been randomly generated.'
-        : 'You joined the queue! The 8 players are in — teams have been randomly generated.'
+        ? 'You joined the queue! The 4 test players are in - teams have been randomly generated.'
+        : 'You joined the queue! The 8 players are in - teams have been randomly generated.'
       : `You joined the **${POSITION_LABELS[position]}** queue!`,
     components: [],
   });
@@ -401,9 +401,9 @@ module.exports = {
           .setColor(0x5865f2)
           .setTitle('Pickups Queue:')
           .addFields(
-            { name: 'Attackers:', value: '—', inline: false },
-            { name: 'Midfielders/Defenders:', value: '—', inline: false },
-            { name: 'GK:', value: '—', inline: false },
+            { name: 'Attackers:', value: '-', inline: false },
+            { name: 'Midfielders/Defenders:', value: '-', inline: false },
+            { name: 'GK:', value: '-', inline: false },
           )
           .setFooter({ text: `Players: 0/${QUEUE_SIZE} • Goalkeepers: 0/2` })
           .setTimestamp(),
