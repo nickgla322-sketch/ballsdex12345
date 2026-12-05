@@ -121,25 +121,19 @@ function currentPickupEmbed(session) {
 }
 
 function queueEmbed(session) {
-  const logs = (session.activityLogs || []).slice(-3).reverse();
-  const activity = logs.length
-    ? logs.map(event => {
-      const time = Math.floor(new Date(event.timestamp).getTime() / 1000);
-      return event.action === 'joined'
-        ? '• <@' + event.userId + '> joined as **' + event.position + '** at <t:' + time + ':t>'
-        : '• <@' + event.userId + '> left and was **' + event.position + '** at <t:' + time + ':t>';
-    }).join('\n')
-    : 'No recent activity.';
+  const lastEvent = (session.activityLogs || []).slice(-1)[0];
+  const activity = lastEvent
+    ? '\\n\\n<@' + lastEvent.userId + '> ' + (lastEvent.action === 'joined' ? 'joined' : 'left')
+    : '';
   return new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle('Pickup Queue')
     .setDescription('Click **Join Queue** and choose your position. Multiple players can choose the same position. Once 3 players join, the bot randomly splits everyone into a 2v1.')
     .addFields(
       ...positionFields(session.entries),
-      { name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: session.entries.length + ' of ' + TOTAL_PLAYERS + ' players joined.', inline: false },
-      { name: 'Recent Activity', value: activity, inline: false },
+      { name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: session.entries.length + ' of ' + TOTAL_PLAYERS + ' players joined.' + activity, inline: false },
     )
-    .setFooter({ text: 'The queue resets after 20 minutes without any join/leave activity. Showing the last 3 events.' })
+    .setFooter({ text: 'The queue resets after 20 minutes without any join/leave activity.' })
     .setTimestamp();
 }
 
