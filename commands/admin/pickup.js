@@ -440,7 +440,7 @@ async function handlePickupSelect(interaction) {
 module.exports = {
   startExpiryWatcher(client) {
     if (this.expiryWatcher) return;
-    this.expiryWatcher = setInterval(() => expirePickupQueues(client), 15 * 1000);
+    this.expiryWatcher = setInterval(() => expirePickupQueues(client), 5 * 1000);
     this.expiryWatcher.unref?.();
     expirePickupQueues(client);
   },
