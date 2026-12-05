@@ -384,7 +384,7 @@ async function handlePickupSelect(interaction) {
 
   conditions.push({
     $lt: [
-      { $size: { $filter: { input: { $ifNull: ['$entries', []] }, as: 'entry', cond: { $eq: ['$entry.position', position] } } } },
+      { $size: { $filter: { input: { $ifNull: ['$entries', []] }, as: 'entry', cond: { $eq: ['$$entry.position', position] } } } },
       1,
     ],
   });
