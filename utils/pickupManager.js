@@ -2,7 +2,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder,
 const PickupQueue = require('../models/pickupQueue');
 const { randomUUID } = require('crypto');
 
-const CHANNEL_ID = '1578670735906570270';
+const CHANNEL_ID = '1374495582915264574';
 const PING_ROLE_ID = '1374495301741580469';
 const HIGH_RANK_ROLE_ID = '1561183666976202832';
 const TEAM_SIZE = 4;
