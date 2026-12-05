@@ -777,13 +777,15 @@ async function handleMessage(message) {
       );
       if (!updated) return;
       if (updated.failedHostUserIds.length >= 3) {
-        await message.reply({ content: 'That was the third failed hosting attempt. This pickup is being ended.', allowedMentions: { parse: [] } });
-        await finishPickup(message.client, updated, true);
+        await message.reply({
+          content: 'That was the third failed hosting attempt. The pickup thread will stay open. A new host is needed—please arrange for another eligible person to host and send **host** here.',
+          allowedMentions: { parse: [] },
+        });
         return;
       }
       await message.reply({
         content: '<@' + failedHostId + '> has been removed from hosting for this pickup. (' +
-          updated.failedHostUserIds.length + '/3 failed attempts.) Another eligible host can now send **host**.',
+          updated.failedHostUserIds.length + '/3 failed attempts.) A new host is needed. Another eligible player can send **host** in this thread.',
         allowedMentions: { users: [failedHostId] },
       });
       return;
