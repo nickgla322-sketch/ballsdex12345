@@ -20,35 +20,37 @@ const INSTANCE_ID = randomUUID();
 async function acquirePickupLock(name, leaseMs = 120000) {
   const collection = PickupQueue.db.collection('pickup_locks');
   const now = new Date();
+  const ownerToken = INSTANCE_ID + ':' + randomUUID();
   try {
     const result = await collection.findOneAndUpdate(
-      { _id: name, $or: [{ leaseUntil: { $lte: now } }, { leaseUntil: { $exists: false } }, { owner: INSTANCE_ID }] },
-      { $set: { owner: INSTANCE_ID, leaseUntil: new Date(now.getTime() + leaseMs) } },
+      { _id: name, $or: [{ leaseUntil: { $lte: now } }, { leaseUntil: { $exists: false } }] },
+      { $set: { owner: ownerToken, leaseUntil: new Date(now.getTime() + leaseMs) } },
       { upsert: true, returnDocument: 'after' },
     );
     const lock = result?.value || result;
-    return lock?.owner === INSTANCE_ID;
+    return lock?.owner === ownerToken ? ownerToken : null;
   } catch (error) {
-    if (error.code === 11000) return false;
+    if (error.code === 11000) return null;
     throw error;
   }
 }
 
-async function releasePickupLock(name) {
+async function releasePickupLock(name, ownerToken) {
+  if (!ownerToken) return;
   await PickupQueue.db.collection('pickup_locks').updateOne(
-    { _id: name, owner: INSTANCE_ID },
+    { _id: name, owner: ownerToken },
     { $set: { owner: null, leaseUntil: new Date(0) } },
   );
 }
 
 async function withPickupLock(name, task, leaseMs = 120000) {
-  const acquired = await acquirePickupLock(name, leaseMs);
-  if (!acquired) return false;
+  const ownerToken = await acquirePickupLock(name, leaseMs);
+  if (!ownerToken) return false;
   try {
     await task();
     return true;
   } finally {
-    await releasePickupLock(name).catch(error => console.warn('[Pickup] Could not release ' + name + ' lock:', error.message));
+    await releasePickupLock(name, ownerToken).catch(error => console.warn('[Pickup] Could not release ' + name + ' lock:', error.message));
   }
 }
 
@@ -187,42 +189,88 @@ async function cleanupDuplicatePickupPosts(channel, client, keepMessageId) {
 }
 
 async function postQueue(client, session) {
-  const channel = await mainChannel(client);
-  console.log('[Pickup] Sending a fresh queue embed to #' + channel.name + ' (' + channel.id + ').');
+  let postedMessage = null;
+  const locked = await withPickupLock('pickup-queue-post', async () => {
+    const channel = await mainChannel(client);
+    const latest = await PickupQueue.findById(session._id);
+    if (!latest || latest.status !== 'waiting') return;
 
-  let message;
-  try {
-    message = await channel.send({
-      embeds: [queueEmbed(session)],
-      components: [queueButtons()],
-      allowedMentions: { parse: [] },
-    });
-  } catch (firstError) {
-    console.error('[Pickup] First attempt to send the queue embed failed:', firstError);
-    // The first send may have reached Discord even if its response failed.
-    // Look for it before retrying to avoid creating a second queue post.
-    await new Promise(resolve => setTimeout(resolve, 2000));
-    const existing = await findPickupPost(channel, client, ['Pickup Queue']);
-    if (existing.length) {
-      message = existing[0];
-    } else {
-      message = await channel.send({
-      embeds: [queueEmbed(session)],
-      components: [queueButtons()],
-      allowedMentions: { parse: [] },
+    // Another handler may already have posted this queue while this request waited.
+    let message = latest.queueMessageId
+      ? await channel.messages.fetch(latest.queueMessageId).catch(() => null)
+      : null;
+
+    if (!message) {
+      const existing = await findPickupPost(channel, client, ['Pickup Queue']);
+      if (existing.length) {
+        message = existing[0];
+        for (const duplicate of existing.slice(1)) {
+          await duplicate.delete().catch(error => {
+            if (error.code !== 10008 && error.code !== 10003) {
+              console.warn('[Pickup] Could not remove duplicate queue post ' + duplicate.id + ':', error.message);
+            }
+          });
+        }
+      }
+    }
+
+    if (message) {
+      await message.edit({
+        content: null,
+        embeds: [queueEmbed(latest)],
+        components: [queueButtons()],
+        allowedMentions: { parse: [] },
+      }).catch(async error => {
+        if (error.code !== 10008 && error.code !== 10003) throw error;
+        message = null;
       });
     }
-  }
 
-  await PickupQueue.updateOne(
-    { _id: session._id },
-    { $set: { queueMessageId: message.id, channelId: channel.id, guildId: channel.guildId, lastActivityAt: session.lastActivityAt || new Date(), twoPlayerPingSent: false } },
-  ).catch(error => {
-    console.error('[Pickup] Queue embed was sent, but saving its message ID failed:', error);
+    if (!message) {
+      console.log('[Pickup] Sending a fresh queue embed to #' + channel.name + ' (' + channel.id + ').');
+      try {
+        message = await channel.send({
+          embeds: [queueEmbed(latest)],
+          components: [queueButtons()],
+          allowedMentions: { parse: [] },
+        });
+      } catch (firstError) {
+        console.error('[Pickup] Queue send failed; checking whether Discord received it:', firstError);
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        const existing = await findPickupPost(channel, client, ['Pickup Queue']);
+        if (existing.length) {
+          message = existing[0];
+          for (const duplicate of existing.slice(1)) {
+            await duplicate.delete().catch(() => {});
+          }
+        } else {
+          throw firstError;
+        }
+      }
+    }
+
+    await PickupQueue.updateOne(
+      { _id: latest._id, status: 'waiting' },
+      { $set: {
+        queueMessageId: message.id,
+        channelId: channel.id,
+        guildId: channel.guildId,
+        lastActivityAt: latest.lastActivityAt || new Date(),
+      } },
+    );
+    postedMessage = message;
+    console.log('[Pickup] Queue post is active. Message ID: ' + message.id);
   });
 
-  console.log('[Pickup] Fresh queue embed sent successfully. Message ID: ' + message.id);
-  return message;
+  if (!locked) {
+    // Another process owns queue creation; reuse its result instead of sending a second post.
+    const latest = await PickupQueue.findById(session._id);
+    if (latest?.queueMessageId) {
+      const channel = await mainChannel(client);
+      postedMessage = await channel.messages.fetch(latest.queueMessageId).catch(() => null);
+    }
+  }
+  return postedMessage;
 }
 
 async function updateQueuePost(client, session, disabled = false) {
@@ -459,10 +507,10 @@ async function enterHostVote(client, session) {
 async function tick(client) {
   if (checking) return;
   checking = true;
-  let lockAcquired = false;
+  let lockOwnerToken = null;
   try {
-    lockAcquired = await acquirePickupLock('pickup-tick', 120000);
-    if (!lockAcquired) return;
+    lockOwnerToken = await acquirePickupLock('pickup-tick', 120000);
+    if (!lockOwnerToken) return;
     let session = await PickupQueue.findOne({ key: 'main' });
     if (!session) {
       await getSession(client);
@@ -506,7 +554,7 @@ async function tick(client) {
   } catch (error) {
     console.error('Pickup background task failed:', error);
   } finally {
-    if (lockAcquired) await releasePickupLock('pickup-tick').catch(error => console.warn('[Pickup] Could not release tick lock:', error.message));
+    if (lockOwnerToken) await releasePickupLock('pickup-tick', lockOwnerToken).catch(error => console.warn('[Pickup] Could not release tick lock:', error.message));
     checking = false;
   }
 }
