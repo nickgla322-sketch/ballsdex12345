@@ -12,7 +12,7 @@ const pickupTeamSchema = new mongoose.Schema({
 }, { _id: false });
 
 const pickupQueueSchema = new mongoose.Schema({
-  key: { type: String, default: 'main', unique: true, index: true },
+  key: { type: String, default: 'main', index: true },
   guildId: { type: String, required: true, index: true },
   channelId: { type: String, required: true },
   queueMessageId: { type: String, default: null },
