@@ -10,9 +10,9 @@ const {
 const PickupQueue = require('../../models/pickupQueue');
 
 const PICKUP_ROLE_ID = '1561183666976202832';
-// Temporary test mode: 2 goalkeepers + 2 midfielders/defenders (one of each per team).
+// Temporary test mode: 2 goalkeepers + 1 midfielder/defender.
 const TEST_MODE = true;
-const QUEUE_SIZE = TEST_MODE ? 4 : 8;
+const QUEUE_SIZE = TEST_MODE ? 3 : 8;
 const POSITIONS = TEST_MODE
   ? ['Midfielder/Defender', 'GK']
   : ['Attacker', 'Midfielder/Defender', 'GK'];
@@ -37,13 +37,15 @@ function buildTeams(entries) {
   const midfielders = shuffle(entries.filter(entry => entry.position === 'Midfielder/Defender'));
 
   if (TEST_MODE) {
-    if (entries.length !== 4 || goalkeepers.length !== 2 || midfielders.length !== 2 || attackers.length !== 0) {
-      throw new Error('Test pickups require exactly 2 goalkeepers and 2 midfielders/defenders.');
+    if (entries.length !== 3 || goalkeepers.length !== 2 || midfielders.length !== 1 || attackers.length !== 0) {
+      throw new Error('Test pickups require exactly 2 goalkeepers and 1 midfielder/defender.');
     }
 
+    // Each team gets one goalkeeper; the single outfield player is randomly assigned.
+    const midfieldTeam = Math.random() < 0.5 ? 0 : 1;
     return [
-      { teamNumber: 1, entries: shuffle([goalkeepers[0], midfielders[0]]) },
-      { teamNumber: 2, entries: shuffle([goalkeepers[1], midfielders[1]]) },
+      { teamNumber: 1, entries: shuffle([goalkeepers[0], ...(midfieldTeam === 0 ? [midfielders[0]] : [])]) },
+      { teamNumber: 2, entries: shuffle([goalkeepers[1], ...(midfieldTeam === 1 ? [midfielders[0]] : [])]) },
     ];
   }
 
@@ -128,7 +130,7 @@ function buildTeamsEmbed(teams) {
       { name: '🔵 Team 1', value: formatTeam(teams[0]), inline: true },
       { name: '🔴 Team 2', value: formatTeam(teams[1]), inline: true },
     )
-    .setFooter({ text: TEST_MODE ? 'Test mode • 2 players per team' : 'Randomly assigned • 4 players per team' })
+    .setFooter({ text: TEST_MODE ? 'Test mode • 3 players total' : 'Randomly assigned • 4 players per team' })
     .setTimestamp();
 }
 
@@ -318,7 +320,7 @@ async function handlePickupSelect(interaction) {
     conditions.push({
       $lt: [
         { $size: { $filter: { input: { $ifNull: ['$entries', []] }, as: 'entry', cond: { $eq: ['$$entry.position', 'Midfielder/Defender'] } } } },
-        TEST_MODE ? 2 : 4,
+        TEST_MODE ? 1 : 4,
       ],
     });
   }
@@ -349,9 +351,9 @@ async function handlePickupSelect(interaction) {
       reason = 'Both goalkeeper spots are already taken (2/2).';
     } else if (position === 'Attacker' && latest?.entries.filter(entry => entry.position === 'Attacker').length >= 4) {
       reason = 'The attacker spots are full. A 4v4 needs at least two midfielders/defenders.';
-    } else if (position === 'Midfielder/Defender' && latest?.entries.filter(entry => entry.position === 'Midfielder/Defender').length >= (TEST_MODE ? 2 : 4)) {
+    } else if (position === 'Midfielder/Defender' && latest?.entries.filter(entry => entry.position === 'Midfielder/Defender').length >= (TEST_MODE ? 1 : 4)) {
       reason = TEST_MODE
-        ? 'Both midfielder/defender spots are already taken (2/2) in test mode.'
+        ? 'The midfielder/defender spot is already taken (1/1) in test mode.'
         : 'The midfielder/defender spots are full. A 4v4 needs at least two attackers.';
     }
 
@@ -372,7 +374,7 @@ async function handlePickupSelect(interaction) {
   return interaction.update({
     content: finalQueue.status === 'completed'
       ? TEST_MODE
-        ? 'You joined the queue! The 4 test players are in - teams have been randomly generated.'
+        ? 'You joined the queue! All 3 test players are in - teams have been randomly generated.'
         : 'You joined the queue! The 8 players are in - teams have been randomly generated.'
       : `You joined the **${POSITION_LABELS[position]}** queue!`,
     components: [],
@@ -428,7 +430,7 @@ module.exports = {
     }
 
     return interaction.editReply(TEST_MODE
-      ? 'Pickup test queue created! It will start at 4 players: 2 goalkeepers and 2 midfielders/defenders.'
+      ? 'Pickup test queue created! It will start at 3 players: 2 goalkeepers and 1 midfielder/defender.'
       : 'Pickup queue created!');
   },
 
