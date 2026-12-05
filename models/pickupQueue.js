@@ -20,6 +20,12 @@ const pickupQueueSchema = new mongoose.Schema({
   twoPlayerPingSent: { type: Boolean, default: false },
   status: { type: String, enum: ['waiting', 'high_rank', 'host_vote', 'active'], default: 'waiting', index: true },
   entries: { type: [pickupEntrySchema], default: [] },
+  positionCounts: {
+    Attacker: { type: Number, default: 0 },
+    Midfielder: { type: Number, default: 0 },
+    Defender: { type: Number, default: 0 },
+    GK: { type: Number, default: 0 },
+  },
   activityLogs: {
     type: [{ userId: { type: String, required: true }, action: { type: String, enum: ['joined', 'left'], required: true }, position: { type: String, required: true }, timestamp: { type: Date, default: Date.now } }],
     default: [],
