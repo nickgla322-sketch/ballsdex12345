@@ -701,4 +701,75 @@ async function handleMessage(message) {
   }
 }
 
-module.exports = { initialize, handleButton, handleSelect, handleMessage };
+
+async function handleThreadDelete(thread, client) {
+  if (!thread?.id) return;
+  const session = await PickupQueue.findOne({
+    key: 'main',
+    threadId: thread.id,
+    status: { $in: ['high_rank', 'host_vote', 'active'] },
+  });
+  if (!session) return;
+
+  // Claim this ending exactly once. Bot-driven cleanup clears threadId before
+  // deleting a thread, so it cannot accidentally start another queue.
+  const reset = await PickupQueue.findOneAndUpdate(
+    {
+      _id: session._id,
+      threadId: thread.id,
+      status: { $in: ['high_rank', 'host_vote', 'active'] },
+    },
+    {
+      $set: {
+        status: 'waiting',
+        entries: [],
+        activityLogs: [],
+        lastActivityAt: new Date(),
+        teams: [],
+        threadId: null,
+        threadCreatedAt: null,
+        highRankDeadlineAt: null,
+        activeStatusMessageId: null,
+        hostingMessageId: null,
+        hostUserId: null,
+        noHostVotes: [],
+        queueMessageId: null,
+      },
+    },
+    { new: true },
+  );
+  if (!reset) return;
+
+  const channel = await mainChannel(client);
+  const trackedIds = new Set(
+    [session.queueMessageId, session.activeStatusMessageId].filter(Boolean),
+  );
+  let before;
+  while (true) {
+    const batch = await channel.messages.fetch({ limit: 100, ...(before ? { before } : {}) });
+    if (!batch.size) break;
+
+    for (const message of batch.values()) {
+      if (message.author.id !== client.user.id) continue;
+      const pickupEmbed = message.embeds.some(embed =>
+        ['Pickup Queue', 'PICKUP CURRENTLY IN PROGRESS'].includes(embed.title),
+      );
+      const pickupNotice = /2 people have joined the Queue|pickup session has ended|pickup has been cancelled/i.test(message.content || '');
+      if (trackedIds.has(message.id) || pickupEmbed || pickupNotice) {
+        await message.delete().catch(error => {
+          if (error.code !== 10008 && error.code !== 10003) {
+            console.warn('[Pickup] Could not remove old scrim message ' + message.id + ':', error.message);
+          }
+        });
+      }
+    }
+
+    before = batch.last().id;
+    if (batch.size < 100) break;
+  }
+
+  await postQueue(client, reset);
+  console.log('[Pickup] Scrim thread ' + thread.id + ' was deleted; old pickup posts were cleared and a fresh queue was posted.');
+}
+
+module.exports = { initialize, handleButton, handleSelect, handleMessage, handleThreadDelete };
