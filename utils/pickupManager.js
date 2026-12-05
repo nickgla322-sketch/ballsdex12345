@@ -366,8 +366,8 @@ async function tick(client) {
 }
 
 async function initialize(client) {
-  // This bot is in test mode: discard every pickup from the previous process
-  // and its Discord messages/threads before publishing a clean queue.
+  // Remove the previous pickup thread and every bot-authored message before
+  // creating a brand-new queue post.
   const previous = await PickupQueue.findOne({ key: 'main' });
   if (previous) {
     await closeOldThread(client, previous).catch(error => {
@@ -375,15 +375,14 @@ async function initialize(client) {
     });
   }
 
-  // Remove every message authored by this bot from the pickup channel on restart,
-  // including old queue posts, status embeds, and the two-player ping.
-  const pickupChannel = await mainChannel(client);
-  await deleteBotMessagesInPickupChannel(client, pickupChannel).catch(error => {
+  const channel = await mainChannel(client);
+  await deleteBotMessagesInPickupChannel(client, channel).catch(error => {
     console.warn('Could not fully clean the pickup channel on restart:', error.message);
   });
 
+  let session;
   if (previous) {
-    await PickupQueue.updateOne(
+    session = await PickupQueue.findOneAndUpdate(
       { _id: previous._id },
       { $set: {
         status: 'waiting',
@@ -400,9 +399,30 @@ async function initialize(client) {
         noHostVotes: [],
         queueMessageId: null,
       } },
+      { new: true },
     );
+  } else {
+    session = await PickupQueue.create({
+      key: 'main',
+      guildId: channel.guildId,
+      channelId: channel.id,
+      status: 'waiting',
+      entries: [],
+      activityLogs: [],
+      lastActivityAt: new Date(),
+      teams: [],
+      queueMessageId: null,
+    });
   }
-  await getSession(client);
+
+  if (!session) {
+    throw new Error('Could not initialize the pickup queue session.');
+  }
+
+  // Post directly instead of relying on recovery logic to notice the missing
+  // message. This guarantees a fresh queue embed is sent after cleanup.
+  await postQueue(client, session);
+
   if (!watcher) {
     watcher = setInterval(() => tick(client), 5000);
     watcher.unref();
