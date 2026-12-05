@@ -19,6 +19,11 @@ const pickupQueueSchema = new mongoose.Schema({
   queueMessageId: { type: String, default: null },
   status: { type: String, enum: ['waiting', 'high_rank', 'host_vote', 'active'], default: 'waiting', index: true },
   entries: { type: [pickupEntrySchema], default: [] },
+  activityLogs: {
+    type: [{ userId: { type: String, required: true }, action: { type: String, enum: ['joined', 'left'], required: true }, position: { type: String, required: true }, timestamp: { type: Date, default: Date.now } }],
+    default: [],
+  },
+  lastActivityAt: { type: Date, default: Date.now },
   teams: { type: [pickupTeamSchema], default: [] },
   threadId: { type: String, default: null },
   hostingMessageId: { type: String, default: null },
