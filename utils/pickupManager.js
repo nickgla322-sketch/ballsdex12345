@@ -40,8 +40,8 @@ function queueEmbed(session) {
     ? logs.map(event => {
       const time = Math.floor(new Date(event.timestamp).getTime() / 1000);
       return event.action === 'joined'
-        ? '• <@' + event.userId + '> joined as **' + event.position + '** — <t:' + time + ':t>'
-        : '• <@' + event.userId + '> left and was **' + event.position + '** — <t:' + time + ':t>';
+        ? '• <@' + event.userId + '> joined as **' + event.position + '** at <t:' + time + ':t>'
+        : '• <@' + event.userId + '> left and was **' + event.position + '** at <t:' + time + ':t>';
     }).join('\n')
     : 'No recent activity.';
   return new EmbedBuilder()
