@@ -16,7 +16,7 @@ const playerLoanSchema = new mongoose.Schema({
   playerDmChannelId: { type: String, default: null },
   chairmanDmMessageId: { type: String, default: null },
   chairmanDmChannelId: { type: String, default: null },
-  durationWeeks: { type: Number, required: true, min: 1, max: 4 },
+  durationWeeks: { type: Number, required: true, min: 1, max: 3 },
   playerAccepted: { type: Boolean, default: false },
   chairmanAccepted: { type: Boolean, default: false },
   declinedBy: { type: String, default: null },
