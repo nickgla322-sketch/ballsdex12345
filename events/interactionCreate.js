@@ -12,30 +12,21 @@ module.exports = {
     }
 
 
-    // Pickup queue buttons
-    if (interaction.isButton() && ['pickup-join', 'pickup-leave'].includes(interaction.customId)) {
-      const command = client.commands.get('pickup');
-      if (!command?.handleButton) return;
+    // Automatic pickup queue and hosting buttons
+    if (
+      interaction.isButton() &&
+      (interaction.customId === 'pickup_queue_join' ||
+        interaction.customId === 'pickup_queue_leave' ||
+        interaction.customId.startsWith('pickup_highrank_host:'))
+    ) {
       try {
-        await command.handleButton(interaction, client);
+        await require('../utils/pickupManager').handleButton(interaction);
       } catch (error) {
-        console.error('Error handling pickup queue button:', error);
-        const reply = { content: 'Could not process that pickup queue action.', flags: require('discord.js').MessageFlags.Ephemeral };
-        if (interaction.deferred || interaction.replied) await interaction.followUp(reply).catch(() => {});
-        else await interaction.reply(reply).catch(() => {});
-      }
-      return;
-    }
-
-    // Pickup queue position selection
-    if (interaction.isStringSelectMenu() && interaction.customId.startsWith('pickup-position:')) {
-      const command = client.commands.get('pickup');
-      if (!command?.handleSelect) return;
-      try {
-        await command.handleSelect(interaction, client);
-      } catch (error) {
-        console.error('Error handling pickup position selection:', error);
-        const reply = { content: 'Could not add you to that pickup queue.', flags: require('discord.js').MessageFlags.Ephemeral };
+        console.error('Error handling automatic pickup button:', error);
+        const reply = {
+          content: 'Could not process that pickup action.',
+          flags: require('discord.js').MessageFlags.Ephemeral,
+        };
         if (interaction.deferred || interaction.replied) await interaction.followUp(reply).catch(() => {});
         else await interaction.reply(reply).catch(() => {});
       }
