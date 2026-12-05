@@ -10,12 +10,13 @@ const {
 const PickupQueue = require('../../models/pickupQueue');
 
 const PICKUP_ROLE_ID = '1561183666976202832';
-// Current pickup format: 2 goalkeepers + 1 midfielder/defender.
+// Current pickup format: 1 goalkeeper + 1 midfielder + 1 defender.
 const QUEUE_SIZE = 3;
-const POSITIONS = ['Midfielder/Defender', 'GK'];
+const POSITIONS = ['Midfielder', 'Defender', 'GK'];
 const POSITION_LABELS = {
   Attacker: 'Attacker',
-  'Midfielder/Defender': 'Midfielder/Defender',
+  Midfielder: 'Midfielder',
+  Defender: 'Defender',
   GK: 'Goalkeeper',
 };
 
@@ -31,18 +32,18 @@ function shuffle(items) {
 function buildTeams(entries) {
   const goalkeepers = shuffle(entries.filter(entry => entry.position === 'GK'));
   const attackers = shuffle(entries.filter(entry => entry.position === 'Attacker'));
-  const midfielders = shuffle(entries.filter(entry => entry.position === 'Midfielder/Defender'));
+  const midfielders = shuffle(entries.filter(entry => entry.position === 'Midfielder'));
+  const defenders = shuffle(entries.filter(entry => entry.position === 'Defender'));
 
   if (entries.length === 3) {
-    if (entries.length !== 3 || goalkeepers.length !== 2 || midfielders.length !== 1 || attackers.length !== 0) {
-      throw new Error('Pickups require exactly 2 goalkeepers and 1 midfielder/defender.');
+    if (goalkeepers.length !== 1 || midfielders.length !== 1 || defenders.length !== 1 || attackers.length !== 0) {
+      throw new Error('Pickups require exactly 1 goalkeeper, 1 midfielder, and 1 defender.');
     }
-
-    // Each team gets one goalkeeper; the single outfield player is randomly assigned.
-    const midfieldTeam = Math.random() < 0.5 ? 0 : 1;
+    const assigned = shuffle([goalkeepers[0], midfielders[0], defenders[0]]);
+    const teamOneCount = Math.random() < 0.5 ? 1 : 2;
     return [
-      { teamNumber: 1, entries: shuffle([goalkeepers[0], ...(midfieldTeam === 0 ? [midfielders[0]] : [])]) },
-      { teamNumber: 2, entries: shuffle([goalkeepers[1], ...(midfieldTeam === 1 ? [midfielders[0]] : [])]) },
+      { teamNumber: 1, entries: assigned.slice(0, teamOneCount) },
+      { teamNumber: 2, entries: assigned.slice(teamOneCount) },
     ];
   }
 
@@ -95,7 +96,8 @@ function buildQueueEmbed(queue) {
     .setTitle(queue.status === 'timed_out' ? 'TIMED OUT' : 'Pickups Queue:')
     .addFields(
       { name: 'Attackers:', value: list('Attacker'), inline: false },
-      { name: 'Midfielders/Defenders:', value: list('Midfielder/Defender'), inline: false },
+      { name: 'Midfielders:', value: list('Midfielder'), inline: false },
+      { name: 'Defenders:', value: list('Defender'), inline: false },
       { name: 'GK:', value: list('GK'), inline: false },
     )
     .setFooter({
@@ -113,15 +115,19 @@ function buildQueueEmbed(queue) {
 function buildTeamsEmbed(teams) {
   const formatTeam = team => {
     const attackers = team.entries.filter(entry => entry.position === 'Attacker');
-    const midfielders = team.entries.filter(entry => entry.position === 'Midfielder/Defender');
+    const midfielders = team.entries.filter(entry => entry.position === 'Midfielder');
+    const defenders = team.entries.filter(entry => entry.position === 'Defender');
     const goalkeeper = team.entries.find(entry => entry.position === 'GK');
     return [
       '\u200b',
       '**ATTACKERS**',
       attackers.map(entry => `<@${entry.userId}>`).join('\n') || '-',
       '',
-      '**MIDFIELDERS / DEFENDERS**',
+      '**MIDFIELDERS**',
       midfielders.map(entry => `<@${entry.userId}>`).join('\n') || '-',
+      '',
+      '**DEFENDERS**',
+      defenders.map(entry => `<@${entry.userId}>`).join('\n') || '-',
       '',
       '**GOALKEEPER**',
       goalkeeper ? `<@${goalkeeper.userId}>` : '-',
@@ -282,12 +288,13 @@ async function handlePickupButton(interaction) {
       .setCustomId(`pickup-position:${queue.messageId}`)
       .setPlaceholder('Choose the position you want to play')
       .addOptions(
-        { label: 'Midfielder/Defender', value: 'Midfielder/Defender', description: 'Join the midfielders/defenders queue' },
-        { label: 'Goalkeeper', value: 'GK', description: 'Maximum of 2 goalkeepers, one per team' },
+        { label: 'Midfielder', value: 'Midfielder', description: 'One midfielder spot' },
+        { label: 'Defender', value: 'Defender', description: 'One defender spot' },
+        { label: 'Goalkeeper', value: 'GK', description: 'One goalkeeper spot' },
       );
 
     return interaction.reply({
-      content: 'Choose Goalkeeper or Midfielder/Defender.',
+      content: 'Choose Goalkeeper, Midfielder, or Defender.',
       components: [new ActionRowBuilder().addComponents(menu)],
       flags: MessageFlags.Ephemeral,
     });
@@ -364,28 +371,12 @@ async function handlePickupSelect(interaction) {
     },
   ];
 
-  if (position === 'GK') {
-    conditions.push({
-      $lt: [
-        { $size: { $filter: { input: { $ifNull: ['$entries', []] }, as: 'entry', cond: { $eq: ['$$entry.position', 'GK'] } } } },
-        2,
-      ],
-    });
-  } else if (position === 'Attacker') {
-    conditions.push({
-      $lt: [
-        { $size: { $filter: { input: { $ifNull: ['$entries', []] }, as: 'entry', cond: { $eq: ['$$entry.position', 'Attacker'] } } } },
-        4,
-      ],
-    });
-  } else {
-    conditions.push({
-      $lt: [
-        { $size: { $filter: { input: { $ifNull: ['$entries', []] }, as: 'entry', cond: { $eq: ['$$entry.position', 'Midfielder/Defender'] } } } },
-        1,
-      ],
-    });
-  }
+  conditions.push({
+    $lt: [
+      { $size: { $filter: { input: { $ifNull: ['$entries', []] }, as: 'entry', cond: { $eq: ['$entry.position', position] } } } },
+      1,
+    ],
+  });
 
   const updated = await PickupQueue.findOneAndUpdate(
     { _id: queue._id, status: 'open', $expr: { $and: conditions } },
@@ -409,12 +400,8 @@ async function handlePickupSelect(interaction) {
       reason = 'You are already in this pickup queue.';
     } else if (latest?.entries.length >= QUEUE_SIZE) {
       reason = `This pickup queue is full (${QUEUE_SIZE}/${QUEUE_SIZE}).`;
-    } else if (position === 'GK' && latest?.entries.filter(entry => entry.position === 'GK').length >= 2) {
-      reason = 'Both goalkeeper spots are already taken (2/2).';
-    } else if (position === 'Attacker' && latest?.entries.filter(entry => entry.position === 'Attacker').length >= 4) {
-      reason = 'The attacker spots are full. A 4v4 needs at least two midfielders/defenders.';
-    } else if (position === 'Midfielder/Defender' && latest?.entries.filter(entry => entry.position === 'Midfielder/Defender').length >= 1) {
-      reason = 'The midfielder/defender spot is already taken (1/1).';
+    } else if (latest?.entries.filter(entry => entry.position === position).length >= 1) {
+      reason = `The ${POSITION_LABELS[position]} spot is already taken (1/1).`;
     }
 
     return interaction.update({ content: reason, components: [] });
@@ -470,10 +457,11 @@ module.exports = {
           .setTitle('Pickups Queue:')
           .addFields(
             { name: 'Attackers:', value: '-', inline: false },
-            { name: 'Midfielders/Defenders:', value: '-', inline: false },
+            { name: 'Midfielders:', value: '-', inline: false },
+            { name: 'Defenders:', value: '-', inline: false },
             { name: 'GK:', value: '-', inline: false },
           )
-          .setFooter({ text: `Players: 0/${QUEUE_SIZE} • Goalkeepers: 0/2` })
+          .setFooter({ text: `Players: 0/${QUEUE_SIZE} • 1 GK • 1 Midfielder • 1 Defender` })
           .setTimestamp(),
       ],
       components: [buildButtons()],
@@ -495,7 +483,7 @@ module.exports = {
       throw error;
     }
 
-    return interaction.editReply('Pickup queue created! It will start at 3 players: 2 goalkeepers and 1 midfielder/defender.');
+    return interaction.editReply('Pickup queue created! It needs 3 players: 1 goalkeeper, 1 midfielder, and 1 defender. The queue times out after 20 minutes.');
   },
 
   handleButton: handlePickupButton,
