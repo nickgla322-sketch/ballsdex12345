@@ -502,10 +502,7 @@ async function handleMessage(message) {
   if (!session || !session.entries.some(entry => entry.userId === message.author.id)) return;
   const response = message.content.trim().toLowerCase();
   if (response === 'host') {
-    const claimed = await activateHost(message.client, session, message.author.id, 'host_vote');
-    if (claimed) {
-      await message.reply({ content: '<@' + message.author.id + '> has claimed hosting. Please coordinate the private server (PS) link with everyone.', allowedMentions: { users: [message.author.id] } });
-    }
+    await activateHost(message.client, session, message.author.id, 'host_vote');
   } else if (response === 'nohost') {
     const updated = await PickupQueue.findOneAndUpdate(
       { _id: session._id, status: 'host_vote', noHostVotes: { $ne: message.author.id } },
