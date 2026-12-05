@@ -31,23 +31,40 @@ function makeTeams(entries) {
   ];
 }
 
+function positionFields(entries) {
+  return [
+    { name: 'ATTACKERS:', position: 'Attacker' },
+    { name: 'MIDFIELDERS:', position: 'Midfielder' },
+    { name: 'DEFENDERS:', position: 'Defender' },
+    { name: 'GOALKEEPERS:', position: 'GK' },
+  ].map(group => ({
+    name: group.name,
+    value: entries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\n') || '-',
+    inline: false,
+  }));
+}
+
+function teamPositionFields(team, teamLabel) {
+  return [
+    { name: teamLabel, value: team.entries.map(entry => '<@' + entry.userId + '>').join('\n') || '-', inline: false },
+    ...positionFields(team.entries),
+  ];
+}
+
 function currentPickupEmbed(session) {
   return new EmbedBuilder()
     .setColor(0x2ecc71)
     .setTitle('PICKUP CURRENTLY IN PROGRESS')
     .setDescription('The pickup is underway. Here are the randomized team lineups.')
     .addFields(
-      { name: '🔵 TEAM 1 (2 PLAYERS)', value: session.teams[0].entries.map(entry => '<@' + entry.userId + '> - ' + entry.position).join('\n') || '-', inline: true },
-      { name: '🔴 TEAM 2 (1 PLAYER)', value: session.teams[1].entries.map(entry => '<@' + entry.userId + '> - ' + entry.position).join('\n') || '-', inline: true },
+      ...teamPositionFields(session.teams[0], '🔵 TEAM 1 (2 PLAYERS)'),
+      ...teamPositionFields(session.teams[1], '🔴 TEAM 2 (1 PLAYER)'),
     )
     .setFooter({ text: 'One 10-minute game • 2v1 test' })
     .setTimestamp();
 }
 
 function queueEmbed(session) {
-  const players = session.entries.length
-    ? session.entries.map((entry, index) => '**' + (index + 1) + '.** <@' + entry.userId + '> - **' + (entry.position || 'Position not set') + '**').join('\n')
-    : 'Nobody has joined yet. Be the first!';
   const logs = (session.activityLogs || []).slice(-3).reverse();
   const activity = logs.length
     ? logs.map(event => {
@@ -62,8 +79,9 @@ function queueEmbed(session) {
     .setTitle('Pickup Queue')
     .setDescription('Click **Join Queue** and choose your position. Multiple players can choose the same position. Once 3 players join, the bot randomly splits everyone into a 2v1.')
     .addFields(
-      { name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: players },
-      { name: 'Recent Activity', value: activity },
+      ...positionFields(session.entries),
+      { name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: session.entries.length + ' of ' + TOTAL_PLAYERS + ' players joined.', inline: false },
+      { name: 'Recent Activity', value: activity, inline: false },
     )
     .setFooter({ text: 'The queue resets after 20 minutes without any join/leave activity. Showing the last 3 events.' })
     .setTimestamp();
@@ -77,24 +95,12 @@ function queueButtons(disabled = false) {
 }
 
 function teamsEmbed(teams) {
-  const allEntries = teams.flatMap(team => team.entries);
-  const positionFields = [
-    { name: 'ATTACKERS', position: 'Attacker' },
-    { name: 'MIDFIELDERS', position: 'Midfielder' },
-    { name: 'DEFENDERS', position: 'Defender' },
-    { name: 'GOALKEEPER', position: 'GK' },
-  ].map(group => ({
-    name: group.name,
-    value: allEntries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\n') || '-',
-    inline: true,
-  }));
   return new EmbedBuilder()
     .setColor(0x2ecc71)
     .setTitle('Pickup Teams')
     .addFields(
-      ...positionFields,
-      { name: '🔵 Team 1 (2 players)', value: teams[0].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
-      { name: '🔴 Team 2 (1 player)', value: teams[1].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
+      ...teamPositionFields(teams[0], '🔵 TEAM 1 (2 PLAYERS)'),
+      ...teamPositionFields(teams[1], '🔴 TEAM 2 (1 PLAYER)'),
     )
     .setFooter({ text: 'Random teams • 2v1 test • One 10-minute game' })
     .setTimestamp();
