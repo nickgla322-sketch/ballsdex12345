@@ -1,7 +1,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, StringSelectMenuBuilder } = require('discord.js');
 const PickupQueue = require('../models/pickupQueue');
 
-const CHANNEL_ID = '1561496621760643093';
+const CHANNEL_ID = '1578670735906570270';
 const PING_ROLE_ID = '1374495301741580469';
 const HIGH_RANK_ROLE_ID = '1561183666976202832';
 const TEAM_SIZE = 2;
