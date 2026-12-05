@@ -216,7 +216,7 @@ async function postQueue(client, session) {
 
   await PickupQueue.updateOne(
     { _id: session._id },
-    { $set: { queueMessageId: message.id, channelId: channel.id, guildId: channel.guildId, lastActivityAt: session.lastActivityAt || new Date() } },
+    { $set: { queueMessageId: message.id, channelId: channel.id, guildId: channel.guildId, lastActivityAt: session.lastActivityAt || new Date(), twoPlayerPingSent: false } },
   ).catch(error => {
     console.error('[Pickup] Queue embed was sent, but saving its message ID failed:', error);
   });
@@ -709,11 +709,25 @@ async function handleSelect(interaction) {
   } else {
     await updateQueuePost(interaction.client, updated);
     if (updated.entries.length === 2) {
-      const channel = await mainChannel(interaction.client);
-      await channel.send({
-        content: '2 people have joined the Queue, <@&' + PING_ROLE_ID + '> join up!',
-        allowedMentions: { roles: [PING_ROLE_ID] },
-      });
+      // Only send the scrim ping once for each newly posted queue embed.
+      // Editing the embed after someone leaves/rejoins must not reset this flag.
+      const shouldPing = await PickupQueue.findOneAndUpdate(
+        {
+          _id: updated._id,
+          status: 'waiting',
+          twoPlayerPingSent: { $ne: true },
+          $expr: { $eq: [{ $size: '$entries' }, 2] },
+        },
+        { $set: { twoPlayerPingSent: true } },
+        { new: true },
+      );
+      if (shouldPing) {
+        const channel = await mainChannel(interaction.client);
+        await channel.send({
+          content: '2 people have joined the Queue, <@&' + PING_ROLE_ID + '> join up!',
+          allowedMentions: { roles: [PING_ROLE_ID] },
+        });
+      }
     }
   }
 }
