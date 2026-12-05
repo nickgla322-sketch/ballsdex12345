@@ -2,6 +2,7 @@ const { EmbedBuilder } = require('discord.js');
 const Teams = require('../models/teams');
 const Staffs = require('../models/staffs');
 const DepartedMembers = require('../models/departedMembers');
+const PlayerLoan = require('../models/playerLoan');
 
 const LEAVE_LOG_CHANNEL_ID = '1374495742151884810';
 
@@ -28,9 +29,10 @@ module.exports = {
 
   async execute(member, client) {
     try {
-      const [teams, staffEntries] = await Promise.all([
+      const [teams, staffEntries, activeLoan] = await Promise.all([
         Teams.find(),
         Staffs.find({ userId: member.id }),
+        PlayerLoan.findOne({ guildId: member.guild.id, playerId: member.id, status: 'active' }).sort({ activatedAt: -1 }),
       ]);
 
       const staffByTeam = new Map(
@@ -49,6 +51,22 @@ module.exports = {
             position: staff?.position || null,
           });
         }
+      }
+
+      // An active loan is authoritative even if Discord's cached role list is
+      // incomplete during the member-remove event. Save the loan destination so
+      // the role can be restored when the player rejoins. Do not save the origin.
+      if (activeLoan) {
+        const destinationTeam = teamByRole.get(activeLoan.destinationTeamRoleId);
+        if (destinationTeam) {
+          memberships.set(activeLoan.destinationTeamRoleId, {
+            teamRoleId: activeLoan.destinationTeamRoleId,
+            teamName: destinationTeam.name || activeLoan.destinationTeamName,
+            staffRoleId: null,
+            position: null,
+          });
+        }
+        memberships.delete(activeLoan.originTeamRoleId);
       }
 
       // Keep a staff membership even if the team role was missing from cache.
