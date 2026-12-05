@@ -215,6 +215,16 @@ async function postQueue(client, session) {
     }
 
     if (message) {
+      const existingPosts = await findPickupPost(channel, client, ['Pickup Queue']);
+      for (const duplicate of existingPosts) {
+        if (duplicate.id !== message.id) {
+          await duplicate.delete().catch(error => {
+            if (error.code !== 10008 && error.code !== 10003) {
+              console.warn('[Pickup] Could not remove duplicate queue post ' + duplicate.id + ':', error.message);
+            }
+          });
+        }
+      }
       await message.edit({
         content: null,
         embeds: [queueEmbed(latest)],
