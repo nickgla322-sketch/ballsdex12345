@@ -405,8 +405,8 @@ async function createHostingThread(client, session) {
   if (failedAdds.length) console.warn('Pickup private thread could not add ' + failedAdds.length + ' eligible members. Check bot permissions and member access.');
   const players = session.entries.map(entry => '<@' + entry.userId + '>').join(' ');
   await thread.send({
-    content: players + ' <@&' + HIGH_RANK_ROLE_ID + '> A pickup has filled! Check the teams and hosting request below.',
-    allowedMentions: { users: session.entries.map(entry => entry.userId), roles: [HIGH_RANK_ROLE_ID] },
+    content: players + ' A pickup has filled! Check the teams and hosting request below.',
+    allowedMentions: { users: session.entries.map(entry => entry.userId) },
   });
   await thread.send({ embeds: [teamsEmbed(session.teams)], allowedMentions: { parse: [] } });
   const hostEmbed = new EmbedBuilder()
@@ -418,7 +418,12 @@ async function createHostingThread(client, session) {
   const hostButton = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('pickup_highrank_host:' + session._id).setLabel('Host').setStyle(ButtonStyle.Success),
   );
-  const hostPrompt = await thread.send({ embeds: [hostEmbed], components: [hostButton], allowedMentions: { parse: [] } });
+  const hostPrompt = await thread.send({
+    content: '<@&' + HIGH_RANK_ROLE_ID + '> A high-rank host is needed for this pickup.',
+    embeds: [hostEmbed],
+    components: [hostButton],
+    allowedMentions: { roles: [HIGH_RANK_ROLE_ID] },
+  });
   await PickupQueue.updateOne({ _id: session._id, status: 'high_rank' }, { $set: { hostingMessageId: hostPrompt.id } });
 }
 
