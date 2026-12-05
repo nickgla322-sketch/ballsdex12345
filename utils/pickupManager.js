@@ -31,6 +31,19 @@ function makeTeams(entries) {
   ];
 }
 
+function currentPickupEmbed(session) {
+  return new EmbedBuilder()
+    .setColor(0x2ecc71)
+    .setTitle('PICKUP CURRENTLY IN PROGRESS')
+    .setDescription('The pickup is underway. Here are the randomized team lineups.')
+    .addFields(
+      { name: '🔵 TEAM 1 (2 PLAYERS)', value: session.teams[0].entries.map(entry => '<@' + entry.userId + '> - ' + entry.position).join('\n') || '-', inline: true },
+      { name: '🔴 TEAM 2 (1 PLAYER)', value: session.teams[1].entries.map(entry => '<@' + entry.userId + '> - ' + entry.position).join('\n') || '-', inline: true },
+    )
+    .setFooter({ text: 'One 10-minute game • 2v1 test' })
+    .setTimestamp();
+}
+
 function queueEmbed(session) {
   const players = session.entries.length
     ? session.entries.map((entry, index) => '**' + (index + 1) + '.** <@' + entry.userId + '> - **' + (entry.position || 'Position not set') + '**').join('\n')
@@ -179,42 +192,35 @@ async function activateHost(client, session, userId, sourceStatus) {
   if (!updated) return false;
   const thread = await client.channels.fetch(updated.threadId).catch(() => null);
   if (!thread || !thread.isTextBased()) return false;
+
+  const announcement = '<@' + userId + '> has claimed hosting for this pickup and will send the private server (PS) link shortly.';
   if (updated.hostingMessageId) {
     const prompt = await thread.messages.fetch(updated.hostingMessageId).catch(() => null);
     if (prompt) {
-      const claimedEmbed = new EmbedBuilder().setColor(0x2ecc71).setTitle('Hosting Claimed')
-        .setDescription('<@' + userId + '> has claimed hosting and will provide the private server (PS) link.');
-      await prompt.edit({ embeds: [claimedEmbed], components: [new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('pickup_host_claimed').setLabel('Host Claimed').setStyle(ButtonStyle.Success).setDisabled(true),
-      )], allowedMentions: { parse: [] } }).catch(() => {});
+      await prompt.edit({
+        embeds: [new EmbedBuilder().setColor(0x2ecc71).setTitle('Hosting Claimed').setDescription(announcement)],
+        components: [new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('pickup_host_claimed').setLabel('Host Claimed').setStyle(ButtonStyle.Success).setDisabled(true),
+        )],
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
     }
   }
-  const playerMentions = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
-  await thread.send({
-    content: playerMentions + '\n**<@' + userId + '> has claimed hosting!** They will provide the private server (PS) link. The match is one 10-minute game.',
-    allowedMentions: { users: [...updated.entries.map(entry => entry.userId), userId] },
-  });
+  await thread.send({ content: announcement, allowedMentions: { users: [userId] } });
+
   const channel = await mainChannel(client);
-  const statusMessage = await channel.send({
-    embeds: [new EmbedBuilder().setColor(0x2ecc71).setTitle('Pickup Active').addFields(
-      ...[
-        { name: 'ATTACKERS', position: 'Attacker' },
-        { name: 'MIDFIELDERS', position: 'Midfielder' },
-        { name: 'DEFENDERS', position: 'Defender' },
-        { name: 'GOALKEEPER', position: 'GK' },
-      ].map(group => ({
-        name: group.name,
-        value: updated.entries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\n') || '-',
-        inline: true,
-      })),
-      { name: '🔵 Team 1 (2 players)', value: updated.teams[0].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
-      { name: '🔴 Team 2 (1 player)', value: updated.teams[1].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
-      { name: 'Host', value: '<@' + userId + '>' },
-      { name: 'Match', value: 'One 10-minute game' },
-    ).setTimestamp()],
-    allowedMentions: { users: [...updated.entries.map(entry => entry.userId), userId] },
-  });
-  await PickupQueue.updateOne({ _id: updated._id }, { $set: { activeStatusMessageId: statusMessage.id } });
+  if (updated.queueMessageId) {
+    const statusMessage = await channel.messages.fetch(updated.queueMessageId).catch(() => null);
+    if (statusMessage) {
+      await statusMessage.edit({
+        content: null,
+        embeds: [currentPickupEmbed(updated)],
+        components: [],
+        allowedMentions: { parse: [] },
+      });
+    }
+  }
+  await PickupQueue.updateOne({ _id: updated._id }, { $set: { activeStatusMessageId: updated.queueMessageId || null } });
   return true;
 }
 
@@ -335,6 +341,32 @@ async function tick(client) {
 }
 
 async function initialize(client) {
+  // This bot is in test mode: discard every pickup from the previous process
+  // and its Discord messages/threads before publishing a clean queue.
+  const previous = await PickupQueue.findOne({ key: 'main' });
+  if (previous) {
+    await closeOldThread(client, previous).catch(error => {
+      console.warn('Could not fully remove the previous pickup:', error.message);
+    });
+    await PickupQueue.updateOne(
+      { _id: previous._id },
+      { $set: {
+        status: 'waiting',
+        entries: [],
+        activityLogs: [],
+        lastActivityAt: new Date(),
+        teams: [],
+        threadId: null,
+        hostingMessageId: null,
+        threadCreatedAt: null,
+        highRankDeadlineAt: null,
+        activeStatusMessageId: null,
+        hostUserId: null,
+        noHostVotes: [],
+        queueMessageId: null,
+      } },
+    );
+  }
   await getSession(client);
   if (!watcher) {
     watcher = setInterval(() => tick(client), 5000);
@@ -439,7 +471,17 @@ async function handleSelect(interaction) {
       { new: true },
     );
     if (prepared) {
-      await updateQueuePost(interaction.client, prepared, true);
+      const channel = await mainChannel(interaction.client);
+      const queueMessage = prepared.queueMessageId ? await channel.messages.fetch(prepared.queueMessageId).catch(() => null) : null;
+      if (queueMessage) {
+        await queueMessage.edit({
+          content: null,
+          embeds: [currentPickupEmbed(prepared)],
+          components: [],
+          allowedMentions: { parse: [] },
+        });
+        await PickupQueue.updateOne({ _id: prepared._id }, { $set: { activeStatusMessageId: queueMessage.id } });
+      }
       await createHostingThread(interaction.client, prepared);
     }
   } else {
