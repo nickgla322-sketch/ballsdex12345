@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const pickupEntrySchema = new mongoose.Schema({
   userId: { type: String, required: true },
   username: { type: String, required: true },
+  position: { type: String, enum: ['Attacker', 'Midfielder', 'Defender', 'GK'], required: true },
   joinedAt: { type: Date, default: Date.now },
 }, { _id: false });
 
