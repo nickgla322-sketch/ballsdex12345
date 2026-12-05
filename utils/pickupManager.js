@@ -498,7 +498,7 @@ async function tick(client) {
             allowedMentions: { parse: [] },
           })
           : await thread.send({
-            content: 'No private server link was provided within 3 minutes. Reply to **this message** with **nohost** and another host will be selected.',
+            content: 'If <@' + session.hostUserId + '> does not send the link in 1 minute, respond to this message with **nohost**.',
             allowedMentions: { parse: [] },
           });
         await PickupQueue.updateOne(
