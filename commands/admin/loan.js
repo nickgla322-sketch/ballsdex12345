@@ -57,7 +57,6 @@ module.exports = {
               { name: '1 gameweek', value: 1 },
               { name: '2 gameweeks', value: 2 },
               { name: '3 gameweeks', value: 3 },
-              { name: '4 gameweeks', value: 4 },
             )
         )
     )
@@ -164,6 +163,12 @@ module.exports = {
     }
 
     const durationWeeks = interaction.options.getInteger('gameweeks', true);
+    if (!Number.isInteger(durationWeeks) || durationWeeks < 1 || durationWeeks > 3) {
+      return interaction.reply({
+        content: 'Loan duration must be between 1 and 3 gameweeks.',
+        flags: MessageFlags.Ephemeral,
+      });
+    }
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
