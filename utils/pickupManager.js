@@ -10,7 +10,7 @@ const TOTAL_PLAYERS = 3;
 const QUEUE_TIMEOUT = 20 * 60 * 1000;
 const HIGH_RANK_WAIT = 60 * 1000;
 const HOST_LINK_WAIT = 60 * 1000;
-const HIGH_RANK_HOST_LINK_WAIT = 30 * 60 * 1000;
+const HIGH_RANK_HOST_LINK_WAIT = 25 * 60 * 1000;
 const SESSION_TIMEOUT = 30 * 60 * 1000;
 const POSITIONS = ['Attacker', 'Midfielder', 'Defender', 'GK'];
 
@@ -421,7 +421,7 @@ async function activateHost(client, session, userId, sourceStatus) {
   if (!thread || !thread.isTextBased()) return false;
 
   const announcement = sourceStatus === 'high_rank'
-    ? 'A high rank has been selected, <@' + userId + '> for this pickup. They should send the PS soon. They have **30 minutes** to provide the private server link.'
+    ? 'A high rank has been selected, <@' + userId + '> for this pickup. They have **25 minutes** to send the private server (PS) link and get the pickup going with everyone.'
     : '<@' + userId + '> has been elected to host the match. Please send the private server link within **1 minute**.';
   if (updated.hostingMessageId) {
     const prompt = await thread.messages.fetch(updated.hostingMessageId).catch(() => null);
@@ -439,6 +439,14 @@ async function activateHost(client, session, userId, sourceStatus) {
     content: announcement,
     allowedMentions: { users: [userId] },
   });
+  let gameEndedPrompt = null;
+  if (sourceStatus === 'high_rank') {
+    const players = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
+    gameEndedPrompt = await thread.send({
+      content: players + '\nOnce the game ends, reply directly to this message with **gameended**. If at least half of the players confirm, this channel will close and a new pickup queue will open.',
+      allowedMentions: { users: updated.entries.map(entry => entry.userId) },
+    });
+  }
   const timeoutPrompt = sourceStatus === 'high_rank' ? null : await announcementMessage.reply({
     content: 'If <@' + userId + '> does not send the private server (PS) link within **1 minute**, respond to this message with **nohost**. Another host will then be selected.',
     allowedMentions: { parse: [] },
@@ -448,6 +456,7 @@ async function activateHost(client, session, userId, sourceStatus) {
     { $set: {
       hostAnnouncementMessageId: announcementMessage.id,
       hostTimeoutMessageId: timeoutPrompt?.id || null,
+      ...(gameEndedPrompt ? { gameEndedPromptMessageId: gameEndedPrompt.id } : {}),
     } },
   );
 
@@ -927,7 +936,7 @@ async function handleMessage(message) {
         if (session.hostIsHighRank) {
           const players = session.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           const readyPrompt = await message.channel.send({
-            content: players + '\nJoin the private server link that the high rank sent. Once the game starts, reply **gamestarted**. If the game never starts, reply **gameneverstarted**.',
+            content: players + '\nJoin the private server link and play the pickup together with everyone in this queue. Once the game starts, reply **gamestarted**. If the game never starts, reply **gameneverstarted**.',
             allowedMentions: { users: session.entries.map(entry => entry.userId) },
           });
           await PickupQueue.updateOne(
@@ -1070,14 +1079,16 @@ async function handleMessage(message) {
               content: players + '\nMore than half of the players confirmed the game started. Play **one 10-minute game**, with a few extra minutes if you want. This pickup channel will automatically close in **20 minutes**, and then a new pickup queue will be posted.',
               allowedMentions: { users: scheduled.entries.map(entry => entry.userId) },
             });
-            const gameEndedPrompt = await message.channel.send({
-              content: players + '\nOnce the game ends, reply directly to this message with **gameended**. If at least half of the players confirm that the game ended, this channel will close and a new pickup queue will start.',
-              allowedMentions: { users: scheduled.entries.map(entry => entry.userId) },
-            });
-            await PickupQueue.updateOne(
-              { _id: scheduled._id, status: 'active', threadCloseAt: scheduled.threadCloseAt, gameEndedPromptMessageId: null },
-              { $set: { gameEndedPromptMessageId: gameEndedPrompt.id } },
-            );
+            if (!scheduled.hostIsHighRank) {
+              const gameEndedPrompt = await message.channel.send({
+                content: players + '\nOnce the game ends, reply directly to this message with **gameended**. If at least half of the players confirm that the game ended, this channel will close and a new pickup queue will start.',
+                allowedMentions: { users: scheduled.entries.map(entry => entry.userId) },
+              });
+              await PickupQueue.updateOne(
+                { _id: scheduled._id, status: 'active', threadCloseAt: scheduled.threadCloseAt, gameEndedPromptMessageId: null },
+                { $set: { gameEndedPromptMessageId: gameEndedPrompt.id } },
+              );
+            }
           }
         }
         return;
