@@ -5,8 +5,9 @@ const { randomUUID } = require('crypto');
 const CHANNEL_ID = '1578670735906570270';
 const PING_ROLE_ID = '1374495301741580469';
 const HIGH_RANK_ROLE_ID = '1561183666976202832';
-const TEAM_SIZE = 2;
-const TOTAL_PLAYERS = 3;
+const TEAM_SIZE = 4;
+const TOTAL_PLAYERS = 8;
+const PLAYERS_PER_POSITION = 2;
 const QUEUE_TIMEOUT = 20 * 60 * 1000;
 const HIGH_RANK_WAIT = 60 * 1000;
 const HOST_LINK_WAIT = 60 * 1000;
@@ -65,11 +66,21 @@ function shuffle(items) {
 }
 
 function makeTeams(entries) {
-  const randomized = shuffle(entries);
-  return [
-    { teamNumber: 1, entries: randomized.slice(0, TEAM_SIZE) },
-    { teamNumber: 2, entries: randomized.slice(TEAM_SIZE, TOTAL_PLAYERS) },
+  const teams = [
+    { teamNumber: 1, entries: [] },
+    { teamNumber: 2, entries: [] },
   ];
+
+  for (const position of POSITIONS) {
+    const players = shuffle(entries.filter(entry => entry.position === position));
+    if (players.length !== PLAYERS_PER_POSITION) {
+      throw new Error('Cannot create pickup teams: expected exactly 2 players at ' + position + ', found ' + players.length + '.');
+    }
+    teams[0].entries.push(players[0]);
+    teams[1].entries.push(players[1]);
+  }
+
+  return teams;
 }
 
 function positionFields(entries) {
@@ -78,11 +89,14 @@ function positionFields(entries) {
     { name: 'MIDFIELDERS:', position: 'Midfielder' },
     { name: 'DEFENDERS:', position: 'Defender' },
     { name: 'GOALKEEPERS:', position: 'GK' },
-  ].map(group => ({
-    name: group.name,
-    value: entries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\n') || '-',
-    inline: false,
-  }));
+  ].map(group => {
+    const players = entries.filter(entry => entry.position === group.position);
+    return {
+      name: group.name + ' (' + players.length + '/' + PLAYERS_PER_POSITION + ')',
+      value: players.map(entry => '<@' + entry.userId + '>').join('\\n') || '-',
+      inline: false,
+    };
+  });
 }
 
 function teamLineupField(team, teamLabel) {
@@ -108,7 +122,7 @@ function teamLineupField(team, teamLabel) {
 }
 
 function teamsLineupFields(teams) {
-  return teams.map((team, index) => teamLineupField(team, 'TEAM ' + (index + 1)));
+  return teams.map((team, index) => teamLineupField(team, 'TEAM ' + (index + 1) + ' (' + team.entries.length + '/' + TEAM_SIZE + ')'));
 }
 
 function currentPickupEmbed(session) {
@@ -117,7 +131,7 @@ function currentPickupEmbed(session) {
     .setTitle('PICKUP CURRENTLY IN PROGRESS')
     .setDescription('The pickup is underway. Here are the randomized team lineups, split side by side.')
     .addFields(...teamsLineupFields(session.teams))
-    .setFooter({ text: 'One 10-minute game • 2v1 test' })
+    .setFooter({ text: '4v4 • One 10-minute game' })
     .setTimestamp();
 }
 
@@ -129,7 +143,7 @@ function queueEmbed(session) {
   return new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle('Pickup Queue')
-    .setDescription('Click **Join Queue** and choose your position. Multiple players can choose the same position. Once 3 players join, the bot randomly splits everyone into a 2v1.')
+    .setDescription('Click **Join Queue** and choose your position. Each position has 2 spots. Once 8 players join (2 per position), the bot randomly creates two balanced teams of 4, with one attacker, midfielder, defender, and goalkeeper on each team.')
     .addFields(
       ...positionFields(session.entries),
       { name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: session.entries.length + ' of ' + TOTAL_PLAYERS + ' players joined.' + activity, inline: false },
@@ -150,7 +164,7 @@ function teamsEmbed(teams) {
     .setColor(0x2ecc71)
     .setTitle('Pickup Teams')
     .addFields(...teamsLineupFields(teams))
-    .setFooter({ text: 'Random teams • 2v1 test • One 10-minute game' })
+    .setFooter({ text: 'Random teams • 4v4 • One 10-minute game' })
     .setTimestamp();
 }
 
@@ -512,7 +526,7 @@ async function createHostingChannel(client, session) {
     .setColor(0xf1c40f)
     .setTitle('High Rank Hosting')
     .setDescription('A high rank has **1 minute** to claim hosting. Click **Host** if you can host the scrim and send the private server (PS) link. If no high rank claims hosting within one minute, the players will decide who can host.')
-    .addFields({ name: 'Match format', value: '2v1 • One 10-minute game' })
+    .addFields({ name: 'Match format', value: '4v4 • One 10-minute game' })
     .setTimestamp();
   const hostButton = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('pickup_highrank_host:' + session._id).setLabel('Host').setStyle(ButtonStyle.Success),
@@ -838,7 +852,21 @@ async function handleSelect(interaction) {
       _id: session._id,
       status: 'waiting',
       'entries.userId': { $ne: interaction.user.id },
-      $expr: { $lt: [{ $size: '$entries' }, TOTAL_PLAYERS] },
+      $expr: {
+        $and: [
+          { $lt: [{ $size: '$entries' }, TOTAL_PLAYERS] },
+          {
+            $lt: [
+              { $size: { $filter: {
+                input: '$entries',
+                as: 'entry',
+                cond: { $eq: ['$entry.position', position] },
+              } } },
+              PLAYERS_PER_POSITION,
+            ],
+          },
+        ],
+      },
     },
     {
         $push: {
@@ -854,7 +882,7 @@ async function handleSelect(interaction) {
   }
 
   await interaction.update({
-    content: 'You joined as **' + position + '** (' + updated.entries.length + '/' + TOTAL_PLAYERS + ').',
+    content: 'You joined as **' + position + '** (' + updated.entries.filter(entry => entry.position === position).length + '/' + PLAYERS_PER_POSITION + ' for this position; ' + updated.entries.length + '/' + TOTAL_PLAYERS + ' total).',
     components: [],
   });
 
