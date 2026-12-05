@@ -114,7 +114,7 @@ function buildTeamsEmbed(teams) {
     const midfielders = team.entries.filter(entry => entry.position === 'Midfielder/Defender');
     const goalkeeper = team.entries.find(entry => entry.position === 'GK');
     return [
-      '',
+      '\u200b',
       '**ATTACKERS**',
       attackers.map(entry => `<@${entry.userId}>`).join('\n') || '-',
       '',
