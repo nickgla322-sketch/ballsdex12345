@@ -218,6 +218,10 @@ async function completeQueueIfFull(interaction, queue) {
         '\n\nThe private server link will be sent shortly. The teams are above this message. In-game, join your team and the position you picked. The teams were sorted randomly.',
       allowedMentions: { users: completed.entries.map(entry => entry.userId) },
     });
+    await channel.send({
+      content: `Check the thread <#${thread.id}> for the pickup teams and instructions.`,
+      allowedMentions: { parse: [] },
+    });
     return completed;
   }
 
