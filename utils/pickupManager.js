@@ -69,7 +69,7 @@ function teamsEmbed(teams) {
     { name: 'ATTACKERS', position: 'Attacker' },
     { name: 'MIDFIELDERS', position: 'Midfielder' },
     { name: 'DEFENDERS', position: 'Defender' },
-    { name: 'GOALKEEPERS', position: 'GK' },
+    { name: 'GOALKEEPER', position: 'GK' },
   ].map(group => ({
     name: group.name,
     value: allEntries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\n') || '-',
@@ -201,7 +201,7 @@ async function activateHost(client, session, userId, sourceStatus) {
         { name: 'ATTACKERS', position: 'Attacker' },
         { name: 'MIDFIELDERS', position: 'Midfielder' },
         { name: 'DEFENDERS', position: 'Defender' },
-        { name: 'GOALKEEPERS', position: 'GK' },
+        { name: 'GOALKEEPER', position: 'GK' },
       ].map(group => ({
         name: group.name,
         value: updated.entries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\n') || '-',
