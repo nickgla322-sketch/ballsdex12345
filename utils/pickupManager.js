@@ -93,7 +93,7 @@ function positionFields(entries) {
     const players = entries.filter(entry => entry.position === group.position);
     return {
       name: group.name + ' (' + players.length + '/' + PLAYERS_PER_POSITION + ')',
-      value: players.map(entry => '<@' + entry.userId + '>').join('\\n') || '-',
+      value: players.map(entry => '<@' + entry.userId + '>').join('\n') || '-',
       inline: false,
     };
   });
