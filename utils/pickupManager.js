@@ -103,10 +103,14 @@ async function getSession(client) {
 }
 
 async function closeOldThread(client, session) {
+  const channel = await mainChannel(client);
   if (session.activeStatusMessageId) {
-    const channel = await mainChannel(client);
     const statusMessage = await channel.messages.fetch(session.activeStatusMessageId).catch(() => null);
     if (statusMessage) await statusMessage.delete().catch(() => {});
+  }
+  if (session.queueMessageId) {
+    const queueMessage = await channel.messages.fetch(session.queueMessageId).catch(() => null);
+    if (queueMessage) await queueMessage.delete().catch(() => {});
   }
   if (session.threadId) {
     const thread = await client.channels.fetch(session.threadId).catch(() => null);
