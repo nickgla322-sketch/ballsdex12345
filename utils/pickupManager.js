@@ -733,7 +733,7 @@ async function handleMessage(message) {
   if (session.status === 'active') {
     if (message.author.id === session.hostUserId && isPrivateServerLink) {
       const saved = await PickupQueue.updateOne(
-        { _id: session._id, status: 'active', hostUserId: message.author.id, hostLinkDeadlineAt: { $ne: null } },
+        { _id: session._id, status: 'active', hostUserId: message.author.id, hostLinkDeadlineAt: { $gt: new Date() } },
         { $set: { hostLinkDeadlineAt: null, hostTimeoutMessageId: null } },
       );
       if (saved.modifiedCount) {
