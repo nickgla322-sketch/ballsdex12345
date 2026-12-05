@@ -440,6 +440,77 @@ async function activateLoan(loan, client) {
   }
 }
 
+async function recoverInterruptedLoanActivations(client) {
+  const interrupted = await PlayerLoan.find({ status: 'activating' }).sort({ createdAt: 1 });
+  let recovered = 0;
+
+  for (const loan of interrupted) {
+    try {
+      const guild = await client.guilds.fetch(loan.guildId);
+      let member;
+      try {
+        member = await guild.members.fetch(loan.playerId);
+      } catch (error) {
+        if (error.code !== 10007 && error.status !== 404) throw error;
+        const state = await getGameweekState(loan.guildId);
+        loan.status = 'active';
+        loan.activatedAt = loan.activatedAt || new Date();
+        loan.startedGameweek = Number.isInteger(loan.startedGameweek) ? loan.startedGameweek : state.currentGameweek;
+        await loan.save();
+        await notifyLoanParties(client, loan, 'This approved loan was recovered after a bot restart. The player is outside the server; their loan team will be restored when they rejoin.', true);
+        recovered++;
+        continue;
+      }
+
+      if (!member.roles.cache.has(loan.destinationTeamRoleId)) {
+        if (!member.roles.cache.has(loan.originTeamRoleId)) {
+          throw new Error('The player has neither the origin nor destination team role; automatic recovery was paused.');
+        }
+        await PlayerLoan.updateOne({ _id: loan._id, status: 'activating' }, { $set: { status: 'pending' } });
+        const retry = await PlayerLoan.findById(loan._id);
+        const result = retry ? await activateLoan(retry, client) : { ok: false, message: 'Loan record disappeared during recovery.' };
+        if (!result.ok) console.error(`Could not resume interrupted loan ${loan._id}: ${result.message}`);
+        else recovered++;
+        continue;
+      }
+
+      if (member.roles.cache.has(loan.originTeamRoleId)) {
+        await member.roles.remove(loan.originTeamRoleId, 'Finishing interrupted player loan activation after restart');
+      }
+      if (member.roles.cache.has(FREE_AGENT_ROLE_ID)) {
+        await member.roles.remove(FREE_AGENT_ROLE_ID, 'Finishing interrupted player loan activation after restart');
+      }
+
+      const state = await getGameweekState(loan.guildId);
+      loan.status = 'active';
+      loan.activatedAt = loan.activatedAt || new Date();
+      loan.startedGameweek = Number.isInteger(loan.startedGameweek) ? loan.startedGameweek : state.currentGameweek;
+      await loan.save();
+
+      await postLoanTransaction(client, loan);
+      await recordTeamLoan({ guildId: loan.guildId, playerId: loan.playerId, loan }).catch(error =>
+        console.error('Could not record recovered loan in transfer history:', error)
+      );
+      await recordTeamRelease({ guildId: loan.guildId, playerId: loan.playerId, teamRoleId: loan.originTeamRoleId }).catch(error =>
+        console.error('Could not record recovered loan departure in transfer history:', error)
+      );
+      const destinationTeam = await Teams.findOne({ roleId: loan.destinationTeamRoleId });
+      if (destinationTeam) {
+        await recordTeamSigning({ guildId: loan.guildId, playerId: loan.playerId, team: destinationTeam, signedBy: loan.initiatedBy }).catch(error =>
+          console.error('Could not record recovered loan arrival in transfer history:', error)
+        );
+      }
+      await notifyLoanParties(client, loan, 'This loan activation was safely completed after a bot restart. The player is registered to the destination team and the original duration is preserved.', true);
+      recovered++;
+    } catch (error) {
+      console.error(`Loan restart recovery paused for ${loan._id}:`, error);
+    }
+  }
+
+  console.log(`Loan restart recovery finished: ${recovered}/${interrupted.length} interrupted loan(s) recovered.`);
+  return recovered;
+}
+
 async function handleLoanButton(interaction, client) {
   const [action, loanId] = interaction.customId.split(':');
   const loan = await PlayerLoan.findById(loanId);
@@ -651,51 +722,55 @@ async function returnLoan(loan, guild) {
 }
 
 async function completeGameweek(guild, actorId) {
-  const state = await GameweekState.findOneAndUpdate(
+  // Persist an in-progress marker so a restart resumes this same gameweek
+  // rather than incrementing the counter twice.
+  await GameweekState.findOneAndUpdate(
     { guildId: guild.id },
-    {
-      $inc: { currentGameweek: 1 },
-      $set: { updatedBy: actorId },
-    },
+    { $setOnInsert: { currentGameweek: 0, loansEnabled: false, completionPending: false } },
     { new: true, upsert: true, setDefaultsOnInsert: true }
   );
 
+  let state = await GameweekState.findOneAndUpdate(
+    { guildId: guild.id, completionPending: { $ne: true } },
+    { $inc: { currentGameweek: 1 }, $set: { updatedBy: actorId, completionPending: true } },
+    { new: true }
+  );
+  if (!state) state = await GameweekState.findOne({ guildId: guild.id });
+  if (!state) throw new Error('Could not load the persisted gameweek state.');
+
   const currentGameweek = state.currentGameweek;
-  const dueLoans = await PlayerLoan.find({
-    guildId: guild.id,
-    status: 'active',
-    $expr: {
-      $lte: [
-        { $add: ['$startedGameweek', '$durationWeeks'] },
-        currentGameweek,
-      ],
-    },
-  }).sort({ activatedAt: 1 });
+  try {
+    const dueLoans = await PlayerLoan.find({
+      guildId: guild.id,
+      status: 'active',
+      $expr: { $lte: [{ $add: ['$startedGameweek', '$durationWeeks'] }, currentGameweek] },
+    }).sort({ activatedAt: 1 });
 
-  const progressedLoans = await PlayerLoan.find({
-    guildId: guild.id,
-    status: 'active',
-  }).sort({ activatedAt: 1 });
+    const progressedLoans = await PlayerLoan.find({ guildId: guild.id, status: 'active' }).sort({ activatedAt: 1 });
+    const progressed = progressedLoans.map(loan => ({
+      loan,
+      previousWeeks: Math.max(0, loan.startedGameweek + loan.durationWeeks - (currentGameweek - 1)),
+      remainingWeeks: Math.max(0, loan.startedGameweek + loan.durationWeeks - currentGameweek),
+    }));
 
-  const progressed = progressedLoans.map(loan => ({
-    loan,
-    previousWeeks: Math.max(0, loan.startedGameweek + loan.durationWeeks - (currentGameweek - 1)),
-    remainingWeeks: Math.max(0, loan.startedGameweek + loan.durationWeeks - currentGameweek),
-  }));
-
-  const returned = [];
-  const failed = [];
-  for (const loan of dueLoans) {
-    try {
-      await returnLoan(loan, guild);
-      returned.push(loan);
-    } catch (error) {
-      console.error(`Could not return loan ${loan._id}:`, error);
-      failed.push({ loan, reason: error.message });
+    const returned = [];
+    const failed = [];
+    for (const loan of dueLoans) {
+      try {
+        await returnLoan(loan, guild);
+        returned.push(loan);
+      } catch (error) {
+        console.error(`Could not return loan ${loan._id}:`, error);
+        failed.push({ loan, reason: error.message });
+      }
     }
+    return { currentGameweek, progressed, returned, failed };
+  } finally {
+    await GameweekState.updateOne(
+      { guildId: guild.id, currentGameweek, completionPending: true },
+      { $set: { completionPending: false } }
+    );
   }
-
-  return { currentGameweek, progressed, returned, failed };
 }
 
 module.exports = {
@@ -710,4 +785,5 @@ module.exports = {
   cancelLoan,
   completeGameweek,
   expirePendingLoanOffers,
+  recoverInterruptedLoanActivations,
 };
