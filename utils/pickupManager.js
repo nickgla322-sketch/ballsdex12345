@@ -747,19 +747,52 @@ async function handleMessage(message) {
       return;
     }
 
-    if (response === 'nohost' &&
-        message.reference?.messageId &&
-        message.reference.messageId === session.hostTimeoutMessageId &&
-        session.hostLinkDeadlineAt &&
-        Date.now() >= new Date(session.hostLinkDeadlineAt).getTime() &&
-        session.entries.some(entry => entry.userId === message.author.id)) {
-      const failedHostId = session.hostUserId;
-      const updated = await PickupQueue.findOneAndUpdate(
+    if (response === 'nohost' && session.entries.some(entry => entry.userId === message.author.id)) {
+      const deadline = session.hostLinkDeadlineAt ? new Date(session.hostLinkDeadlineAt).getTime() : 0;
+      if (deadline && Date.now() < deadline) {
+        const secondsLeft = Math.ceil((deadline - Date.now()) / 1000);
+        await message.reply({
+          content: 'The host still has ' + secondsLeft + ' seconds to provide the private server link. You can report **nohost** once the minute is up.',
+          allowedMentions: { parse: [] },
+        });
+        return;
+      }
+
+      const requiredVotes = Math.floor(session.entries.length / 2) + 1;
+      const vote = await PickupQueue.findOneAndUpdate(
         {
           _id: session._id,
           status: 'active',
+          hostUserId: session.hostUserId,
+          noHostVotes: { $ne: message.author.id },
+        },
+        { $addToSet: { noHostVotes: message.author.id } },
+        { new: true },
+      );
+      if (!vote) {
+        const latest = await PickupQueue.findById(session._id);
+        if (latest?.noHostVotes?.includes(message.author.id)) {
+          await message.reply({
+            content: 'You have already voted nohost (' + latest.noHostVotes.length + '/' + requiredVotes + ').',
+            allowedMentions: { parse: [] },
+          });
+        }
+        return;
+      }
+
+      await message.reply({
+        content: 'nohost ' + vote.noHostVotes.length + '/' + requiredVotes,
+        allowedMentions: { parse: [] },
+      });
+      if (vote.noHostVotes.length < requiredVotes) return;
+
+      const failedHostId = vote.hostUserId;
+      const updated = await PickupQueue.findOneAndUpdate(
+        {
+          _id: vote._id,
+          status: 'active',
           hostUserId: failedHostId,
-          hostTimeoutMessageId: message.reference.messageId,
+          noHostVotes: { $size: vote.noHostVotes.length },
           failedHostUserIds: { $ne: failedHostId },
         },
         {
@@ -790,8 +823,8 @@ async function handleMessage(message) {
         return;
       }
       await message.reply({
-        content: '<@' + failedHostId + '> has been removed from hosting for this pickup. (' +
-          updated.failedHostUserIds.length + '/3 failed attempts.) A new host is needed. Another eligible player can send **host** in this thread.',
+        content: '<@' + failedHostId + '> has been marked as unavailable (' +
+          updated.failedHostUserIds.length + '/3 failed hosts). A new host is needed. Another eligible player can send **host** here.',
         allowedMentions: { users: [failedHostId] },
       });
       return;
