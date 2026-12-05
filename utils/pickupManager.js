@@ -33,7 +33,7 @@ function makeTeams(entries) {
 
 function queueEmbed(session) {
   const players = session.entries.length
-    ? session.entries.map((entry, index) => '**' + (index + 1) + '.** <@' + entry.userId + '>').join('\n')
+    ? session.entries.map((entry, index) => '**' + (index + 1) + '.** <@' + entry.userId + '> - **' + (entry.position || 'Position not set') + '**').join('\n')
     : 'Nobody has joined yet. Be the first!';
   return new EmbedBuilder()
     .setColor(0x5865f2)
@@ -52,7 +52,7 @@ function queueButtons(disabled = false) {
 }
 
 function teamsEmbed(teams) {
-  const format = team => team.entries.map(entry => '<@' + entry.userId + '>').join('\n');
+  const format = team => team.entries.map(entry => '**' + entry.position + ':** <@' + entry.userId + '>').join('\n');
   return new EmbedBuilder()
     .setColor(0x2ecc71)
     .setTitle('Pickup Teams')
@@ -168,8 +168,8 @@ async function activateHost(client, session, userId, sourceStatus) {
   const channel = await mainChannel(client);
   const statusMessage = await channel.send({
     embeds: [new EmbedBuilder().setColor(0x2ecc71).setTitle('Pickup Active').addFields(
-      { name: '🔵 Team 1', value: updated.teams[0].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
-      { name: '🔴 Team 2', value: updated.teams[1].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
+      { name: '🔵 Team 1', value: updated.teams[0].entries.map(entry => '**' + entry.position + ':** <@' + entry.userId + '>').join('\n'), inline: true },
+      { name: '🔴 Team 2', value: updated.teams[1].entries.map(entry => '**' + entry.position + ':** <@' + entry.userId + '>').join('\n'), inline: true },
       { name: 'Host', value: '<@' + userId + '>' },
       { name: 'Match', value: 'One 10-minute game' },
     ).setTimestamp()],
