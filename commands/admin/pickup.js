@@ -269,6 +269,11 @@ async function handlePickupButton(interaction) {
     messageId: interaction.message.id,
   });
 
+  if (queue?.status === 'open' && Date.now() - new Date(queue.createdAt).getTime() >= PICKUP_TIMEOUT_MS) {
+    await expirePickupQueues(interaction.client);
+    return interaction.reply({ content: 'This pickup queue has timed out.', flags: MessageFlags.Ephemeral });
+  }
+
   if (!queue || queue.status !== 'open') {
     return interaction.reply({
       content: 'This pickup queue is closed or unavailable.',
@@ -351,6 +356,11 @@ async function handlePickupSelect(interaction) {
     messageId,
     status: 'open',
   });
+
+  if (queue && Date.now() - new Date(queue.createdAt).getTime() >= PICKUP_TIMEOUT_MS) {
+    await expirePickupQueues(interaction.client);
+    return interaction.update({ content: 'This pickup queue has timed out.', components: [] });
+  }
 
   if (!queue) {
     return interaction.update({
