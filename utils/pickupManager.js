@@ -142,7 +142,7 @@ function currentPickupEmbed(session) {
 function queueEmbed(session) {
   const lastEvent = (session.activityLogs || []).slice(-1)[0];
   const activity = lastEvent
-    ? '\n\n<@' + lastEvent.userId + '> ' + (lastEvent.action === 'joined' ? 'joined as ' : 'left, was ') + lastEvent.position
+    ? '\n\n<@' + lastEvent.userId + '> ' + (lastEvent.action === 'joined' ? 'joined as ' : 'left, was ') + lastEvent.position + ' (<t:' + Math.floor(new Date(lastEvent.timestamp).getTime() / 1000) + ':R>)'
     : '';
   return new EmbedBuilder()
     .setColor(0x5865f2)
