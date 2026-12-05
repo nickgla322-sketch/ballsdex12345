@@ -123,7 +123,7 @@ async function finishPickup(client, session, noHost = false) {
     { _id: session._id, status: { $in: ['high_rank', 'host_vote', 'active'] } },
     { $set: {
       status: 'waiting', entries: [], teams: [], threadId: null, threadCreatedAt: null,
-      highRankDeadlineAt: null, activeStatusMessageId: null, hostUserId: null,
+      highRankDeadlineAt: null, activeStatusMessageId: null, hostingMessageId: null, hostUserId: null,
       noHostVotes: [], queueMessageId: null,
     } },
     { new: true },
@@ -149,6 +149,16 @@ async function activateHost(client, session, userId, sourceStatus) {
   if (!updated) return false;
   const thread = await client.channels.fetch(updated.threadId).catch(() => null);
   if (!thread || !thread.isTextBased()) return false;
+  if (updated.hostingMessageId) {
+    const prompt = await thread.messages.fetch(updated.hostingMessageId).catch(() => null);
+    if (prompt) {
+      const claimedEmbed = new EmbedBuilder().setColor(0x2ecc71).setTitle('Hosting Claimed')
+        .setDescription('<@' + userId + '> has claimed hosting and will provide the private server (PS) link.');
+      await prompt.edit({ embeds: [claimedEmbed], components: [new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('pickup_host_claimed').setLabel('Host Claimed').setStyle(ButtonStyle.Success).setDisabled(true),
+      )], allowedMentions: { parse: [] } }).catch(() => {});
+    }
+  }
   const playerMentions = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
   await thread.send({
     content: playerMentions + '\n**<@' + userId + '> has claimed hosting!** They will provide the private server (PS) link. The match is one 10-minute game.',
@@ -192,7 +202,8 @@ async function createHostingThread(client, session) {
   const hostButton = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('pickup_highrank_host:' + session._id).setLabel('Host').setStyle(ButtonStyle.Success),
   );
-  await thread.send({ embeds: [hostEmbed], components: [hostButton], allowedMentions: { parse: [] } });
+  const hostPrompt = await thread.send({ embeds: [hostEmbed], components: [hostButton], allowedMentions: { parse: [] } });
+  await PickupQueue.updateOne({ _id: session._id, status: 'high_rank' }, { $set: { hostingMessageId: hostPrompt.id } });
 }
 
 async function enterHostVote(client, session) {
@@ -204,6 +215,19 @@ async function enterHostVote(client, session) {
   if (!updated) return;
   const thread = await client.channels.fetch(updated.threadId).catch(() => null);
   if (!thread || !thread.isTextBased()) return;
+  if (updated.hostingMessageId) {
+    const prompt = await thread.messages.fetch(updated.hostingMessageId).catch(() => null);
+    if (prompt) {
+      await prompt.edit({
+        embeds: [new EmbedBuilder().setColor(0xed4245).setTitle('No High Rank Available')
+          .setDescription('No high rank claimed hosting within one minute. The players can now decide who will host.')],
+        components: [new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('pickup_host_unavailable').setLabel('Hosting Window Closed').setStyle(ButtonStyle.Secondary).setDisabled(true),
+        )],
+        allowedMentions: { parse: [] },
+      }).catch(() => {});
+    }
+  }
   const players = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
   await thread.send({
     content: players + '\nNo high rank is currently available to host this scrim. Discuss who can host and send the private server (PS) link.\n\nIf someone can host, send **host** in this thread. If nobody can host, send **nohost**. Each player can vote once. If all 4 players vote nohost, the pickup will be cancelled automatically.\n\nThis pickup thread will close automatically after 30 minutes.',
