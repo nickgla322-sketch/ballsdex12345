@@ -3,7 +3,12 @@ module.exports = {
   once: true,
 
   async execute(client) {
-    const { expirePendingLoanOffers } = require('../utils/loanManager');
+    const { expirePendingLoanOffers, recoverInterruptedLoanActivations } = require('../utils/loanManager');
+    try {
+      await recoverInterruptedLoanActivations(client);
+    } catch (error) {
+      console.error('Loan restart recovery failed:', error);
+    }
     const sweep = () => expirePendingLoanOffers(client).catch(error => {
       console.error('Loan expiry sweep failed:', error);
     });
