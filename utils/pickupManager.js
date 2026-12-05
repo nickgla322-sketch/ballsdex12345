@@ -880,11 +880,12 @@ async function handleMessage(message) {
           }
           return;
         }
+        const requiredYesVotes = Math.ceil(vote.entries.length / 2);
         await message.reply({
-          content: 'yeshost ' + vote.hostYesVotes.length + '/' + vote.entries.length,
+          content: 'yeshost ' + vote.hostYesVotes.length + '/' + requiredYesVotes,
           allowedMentions: { parse: [] },
         });
-        if (vote.hostYesVotes.length === vote.entries.length) {
+        if (vote.hostYesVotes.length >= requiredYesVotes) {
           const readyThread = await message.client.channels.fetch(vote.threadId).catch(() => null);
           if (!readyThread || !readyThread.isTextBased()) return;
           const players = vote.entries.map(entry => '<@' + entry.userId + '>').join(' ');
@@ -961,7 +962,7 @@ async function handleMessage(message) {
         return;
       }
 
-      const requiredVotes = Math.floor(session.entries.length / 2) + 1;
+      const requiredVotes = Math.ceil(session.entries.length / 2);
       const vote = await PickupQueue.findOneAndUpdate(
         {
           _id: session._id,
