@@ -146,6 +146,30 @@ async function getSession(client) {
   return PickupQueue.findOne({ key: 'main' });
 }
 
+async function deleteBotMessagesInPickupChannel(client, channel) {
+  let before;
+  let deleted = 0;
+
+  while (true) {
+    const batch = await channel.messages.fetch({ limit: 100, ...(before ? { before } : {}) });
+    if (!batch.size) break;
+
+    const botMessages = batch.filter(message => message.author.id === client.user.id);
+    for (const message of botMessages.values()) {
+      await message.delete().then(() => { deleted++; }).catch(error => {
+        if (error.code !== 10008 && error.code !== 10003) {
+          console.warn('Could not delete pickup bot message ' + message.id + ':', error.message);
+        }
+      });
+    }
+
+    before = batch.last().id;
+    if (batch.size < 100) break;
+  }
+
+  if (deleted) console.log('Deleted ' + deleted + ' previous bot messages from the pickup channel.');
+}
+
 async function closeOldThread(client, session) {
   const channel = await mainChannel(client);
   if (session.activeStatusMessageId) {
@@ -349,6 +373,16 @@ async function initialize(client) {
     await closeOldThread(client, previous).catch(error => {
       console.warn('Could not fully remove the previous pickup:', error.message);
     });
+  }
+
+  // Remove every message authored by this bot from the pickup channel on restart,
+  // including old queue posts, status embeds, and the two-player ping.
+  const pickupChannel = await mainChannel(client);
+  await deleteBotMessagesInPickupChannel(client, pickupChannel).catch(error => {
+    console.warn('Could not fully clean the pickup channel on restart:', error.message);
+  });
+
+  if (previous) {
     await PickupQueue.updateOne(
       { _id: previous._id },
       { $set: {
