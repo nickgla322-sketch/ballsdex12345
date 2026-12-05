@@ -355,6 +355,7 @@ async function finishPickup(client, session, noHost = false, customNotice = null
     { $set: {
       status: 'waiting', entries: [], activityLogs: [], lastActivityAt: new Date(), teams: [], threadId: null, threadCreatedAt: null,
       highRankDeadlineAt: null, activeStatusMessageId: null, hostingMessageId: null, hostUserId: null,
+      twoPlayerPingSent: false,
       hostIsHighRank: false,
       failedHostUserIds: [],
       hostLinkDeadlineAt: null,
@@ -571,7 +572,7 @@ async function tick(client) {
         const cutoff = new Date(Date.now() - QUEUE_TIMEOUT);
         const fresh = await PickupQueue.findOneAndUpdate(
           { _id: session._id, status: 'waiting', lastActivityAt: { $lte: cutoff } },
-          { $set: { entries: [], activityLogs: [], lastActivityAt: new Date(), queueMessageId: null } },
+          { $set: { entries: [], activityLogs: [], lastActivityAt: new Date(), queueMessageId: null, twoPlayerPingSent: false } },
           { new: true },
         );
         if (fresh) await postQueue(client, fresh);
@@ -706,6 +707,7 @@ async function initialize(client) {
           activityLogs: [],
           lastActivityAt: new Date(),
           teams: [],
+          twoPlayerPingSent: false,
           threadId: null,
           threadCreatedAt: null,
           highRankDeadlineAt: null,
@@ -841,6 +843,36 @@ async function handleSelect(interaction) {
     components: [],
   });
 
+  // Claim the two-player notification exactly once per queue cycle. This also
+  // works if a third player joins before this handler reaches the ping logic.
+  if (updated.entries.length >= 2) {
+    const shouldPing = await PickupQueue.findOneAndUpdate(
+      {
+        _id: updated._id,
+        status: { $in: ['waiting', 'high_rank'] },
+        twoPlayerPingSent: { $ne: true },
+        $expr: { $gte: [{ $size: '$entries' }, 2] },
+      },
+      { $set: { twoPlayerPingSent: true } },
+      { new: true },
+    );
+    if (shouldPing) {
+      const channel = await mainChannel(interaction.client);
+      try {
+        await channel.send({
+          content: '2 people have joined the Queue, <@&' + PING_ROLE_ID + '> join up!',
+          allowedMentions: { roles: [PING_ROLE_ID] },
+        });
+      } catch (error) {
+        await PickupQueue.updateOne(
+          { _id: updated._id, twoPlayerPingSent: true, status: { $in: ['waiting', 'high_rank'] } },
+          { $set: { twoPlayerPingSent: false } },
+        );
+        throw error;
+      }
+    }
+  }
+
   if (updated.entries.length === TOTAL_PLAYERS) {
     const teams = makeTeams(updated.entries);
     const prepared = await PickupQueue.findOneAndUpdate(
@@ -864,27 +896,6 @@ async function handleSelect(interaction) {
     }
   } else {
     await updateQueuePost(interaction.client, updated);
-    if (updated.entries.length === 2) {
-      // Only send the scrim ping once for each newly posted queue embed.
-      // Editing the embed after someone leaves/rejoins must not reset this flag.
-      const shouldPing = await PickupQueue.findOneAndUpdate(
-        {
-          _id: updated._id,
-          status: 'waiting',
-          twoPlayerPingSent: { $ne: true },
-          $expr: { $eq: [{ $size: '$entries' }, 2] },
-        },
-        { $set: { twoPlayerPingSent: true } },
-        { new: true },
-      );
-      if (shouldPing) {
-        const channel = await mainChannel(interaction.client);
-        await channel.send({
-          content: '2 people have joined the Queue, <@&' + PING_ROLE_ID + '> join up!',
-          allowedMentions: { roles: [PING_ROLE_ID] },
-        });
-      }
-    }
   }
 }
 
@@ -1172,6 +1183,7 @@ async function handleChannelDelete(thread, client) {
         activityLogs: [],
         lastActivityAt: new Date(),
         teams: [],
+        twoPlayerPingSent: false,
         threadId: null,
         threadCreatedAt: null,
         highRankDeadlineAt: null,
