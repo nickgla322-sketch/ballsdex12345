@@ -20,6 +20,7 @@ const pickupQueueSchema = new mongoose.Schema({
   entries: { type: [pickupEntrySchema], default: [] },
   teams: { type: [pickupTeamSchema], default: [] },
   threadId: { type: String, default: null },
+  hostingMessageId: { type: String, default: null },
   threadCreatedAt: { type: Date, default: null },
   highRankDeadlineAt: { type: Date, default: null },
   activeStatusMessageId: { type: String, default: null },
