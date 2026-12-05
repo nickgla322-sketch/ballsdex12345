@@ -1003,8 +1003,25 @@ async function handleMessage(message) {
           await message.reply({ content: 'Please reply directly to the game-ended prompt with **gameended**.', allowedMentions: { parse: [] } });
           return;
         }
+        // The high-rank game-ended prompt is posted when hosting is claimed,
+        // before the PS link exists. Only count votes after the host has posted
+        // the PS link; do not require the gamestarted majority timer to be set.
+        const latestBeforeVote = await PickupQueue.findById(session._id);
+        if (!latestBeforeVote?.hostReadyAt) {
+          await message.reply({
+            content: 'The game-ended vote will count once the host has posted the private server link and the players can join.',
+            allowedMentions: { parse: [] },
+          });
+          return;
+        }
         const vote = await PickupQueue.findOneAndUpdate(
-          { _id: session._id, status: 'active', threadCloseAt: { $ne: null }, gameEndedVotes: { $ne: message.author.id } },
+          {
+            _id: session._id,
+            status: 'active',
+            hostReadyAt: { $ne: null },
+            gameEndedPromptMessageId: session.gameEndedPromptMessageId,
+            gameEndedVotes: { $ne: message.author.id },
+          },
           { $addToSet: { gameEndedVotes: message.author.id } },
           { new: true },
         );
@@ -1012,6 +1029,11 @@ async function handleMessage(message) {
           const latest = await PickupQueue.findById(session._id);
           if (latest?.gameEndedVotes?.includes(message.author.id)) {
             await message.reply({ content: 'You have already voted that the game ended.', allowedMentions: { parse: [] } });
+          } else {
+            await message.reply({
+              content: 'This game-ended vote could not be counted. Please make sure the pickup is still active and reply directly to the current game-ended prompt.',
+              allowedMentions: { parse: [] },
+            });
           }
           return;
         }
