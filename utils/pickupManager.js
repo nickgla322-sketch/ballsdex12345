@@ -371,6 +371,8 @@ async function finishPickup(client, session, noHost = false, customNotice = null
       gameDecisionReminderAt: null,
       gameDecisionReminderMessageId: null,
       gameStartedVotes: [],
+      gameEndedVotes: [],
+      gameEndedPromptMessageId: null,
       threadCloseAt: null,
       noHostVotes: [], queueMessageId: null,
     } },
@@ -408,6 +410,8 @@ async function activateHost(client, session, userId, sourceStatus) {
       gameDecisionReminderAt: null,
       gameDecisionReminderMessageId: null,
       gameStartedVotes: [],
+      gameEndedVotes: [],
+      gameEndedPromptMessageId: null,
       threadCloseAt: null,
     } },
     { new: true },
@@ -728,6 +732,8 @@ async function initialize(client) {
       gameDecisionReminderAt: null,
       gameDecisionReminderMessageId: null,
           gameStartedVotes: [],
+          gameEndedVotes: [],
+          gameEndedPromptMessageId: null,
           threadCloseAt: null,
           hostLinkReceivedAt: null,
           noHostVotes: [],
@@ -983,6 +989,33 @@ async function handleMessage(message) {
         return;
       }
 
+      if (response === 'gameended') {
+        if (!session.gameEndedPromptMessageId || message.reference?.messageId !== session.gameEndedPromptMessageId) {
+          await message.reply({ content: 'Please reply directly to the game-ended prompt with **gameended**.', allowedMentions: { parse: [] } });
+          return;
+        }
+        const vote = await PickupQueue.findOneAndUpdate(
+          { _id: session._id, status: 'active', threadCloseAt: { $ne: null }, gameEndedVotes: { $ne: message.author.id } },
+          { $addToSet: { gameEndedVotes: message.author.id } },
+          { new: true },
+        );
+        if (!vote) {
+          const latest = await PickupQueue.findById(session._id);
+          if (latest?.gameEndedVotes?.includes(message.author.id)) {
+            await message.reply({ content: 'You have already voted that the game ended.', allowedMentions: { parse: [] } });
+          }
+          return;
+        }
+        const requiredVotes = Math.ceil(vote.entries.length / 2);
+        const voteCount = vote.gameEndedVotes.length;
+        await message.reply({ content: 'gameended ' + voteCount + '/' + requiredVotes, allowedMentions: { parse: [] } });
+        if (voteCount >= requiredVotes) {
+          await finishPickup(message.client, vote, false,
+            'At least half of the players confirmed the game ended. This pickup channel is closed and a new queue is open below.');
+        }
+        return;
+      }
+
       if (response === 'gamestarted' || response === 'gameneverstarted') {
         const isNeverStarted = response === 'gameneverstarted';
         const validPromptIds = [session.hostReadyMessageId, session.gameDecisionReminderMessageId].filter(Boolean);
@@ -1025,7 +1058,7 @@ async function handleMessage(message) {
             'At least half of the players confirmed the game never started. This pickup has been cancelled and a new queue is open below.',
           );
         } else if (!isNeverStarted && voteCount >= requiredVotes) {
-          const closeAt = new Date(Date.now() + 25 * 60 * 1000);
+          const closeAt = new Date(Date.now() + 20 * 60 * 1000);
           const scheduled = await PickupQueue.findOneAndUpdate(
             { _id: vote._id, status: 'active', threadCloseAt: null },
             { $set: { threadCloseAt: closeAt } },
@@ -1034,9 +1067,17 @@ async function handleMessage(message) {
           if (scheduled) {
             const players = scheduled.entries.map(entry => '<@' + entry.userId + '>').join(' ');
             await message.channel.send({
-              content: players + '\nMore than half of the players confirmed the game started. Play **one 10-minute game**, with a few extra minutes if you want. This pickup channel will automatically close in **25 minutes**, and then a new pickup queue will be posted.',
+              content: players + '\nMore than half of the players confirmed the game started. Play **one 10-minute game**, with a few extra minutes if you want. This pickup channel will automatically close in **20 minutes**, and then a new pickup queue will be posted.',
               allowedMentions: { users: scheduled.entries.map(entry => entry.userId) },
             });
+            const gameEndedPrompt = await message.channel.send({
+              content: players + '\nOnce the game ends, reply directly to this message with **gameended**. If at least half of the players confirm that the game ended, this channel will close and a new pickup queue will start.',
+              allowedMentions: { users: scheduled.entries.map(entry => entry.userId) },
+            });
+            await PickupQueue.updateOne(
+              { _id: scheduled._id, status: 'active', threadCloseAt: scheduled.threadCloseAt, gameEndedPromptMessageId: null },
+              { $set: { gameEndedPromptMessageId: gameEndedPrompt.id } },
+            );
           }
         }
         return;
@@ -1205,6 +1246,8 @@ async function handleChannelDelete(thread, client) {
         gameDecisionReminderAt: null,
         gameDecisionReminderMessageId: null,
         gameStartedVotes: [],
+        gameEndedVotes: [],
+        gameEndedPromptMessageId: null,
         threadCloseAt: null,
         hostLinkReceivedAt: null,
         noHostVotes: [],
