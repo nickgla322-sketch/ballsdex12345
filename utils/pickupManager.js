@@ -339,7 +339,7 @@ async function activateHost(client, session, userId, sourceStatus) {
   const thread = await client.channels.fetch(updated.threadId).catch(() => null);
   if (!thread || !thread.isTextBased()) return false;
 
-  const announcement = '<@' + userId + '> has been elected to host the match. Please send the private server link within **3 minutes**.';
+  const announcement = '<@' + userId + '> has been elected to host the match. Please send the private server link within **1 minute**.';
   if (updated.hostingMessageId) {
     const prompt = await thread.messages.fetch(updated.hostingMessageId).catch(() => null);
     if (prompt) {
@@ -356,9 +356,16 @@ async function activateHost(client, session, userId, sourceStatus) {
     content: announcement,
     allowedMentions: { users: [userId] },
   });
+  const timeoutPrompt = await announcementMessage.reply({
+    content: 'If <@' + userId + '> does not send the private server (PS) link within **1 minute**, respond to this message with **nohost**. Another host will then be selected.',
+    allowedMentions: { parse: [] },
+  });
   await PickupQueue.updateOne(
     { _id: updated._id, status: 'active', hostUserId: userId },
-    { $set: { hostAnnouncementMessageId: announcementMessage.id } },
+    { $set: {
+      hostAnnouncementMessageId: announcementMessage.id,
+      hostTimeoutMessageId: timeoutPrompt.id,
+    } },
   );
 
   const channel = await mainChannel(client);
@@ -485,29 +492,8 @@ async function tick(client) {
       await enterHostVote(client, session);
       return;
     }
-    if (session.status === 'active' && session.hostLinkDeadlineAt &&
-        Date.now() >= new Date(session.hostLinkDeadlineAt).getTime() && !session.hostTimeoutMessageId) {
-      const thread = await client.channels.fetch(session.threadId).catch(() => null);
-      if (thread && thread.isTextBased()) {
-        const announcement = session.hostAnnouncementMessageId
-          ? await thread.messages.fetch(session.hostAnnouncementMessageId).catch(() => null)
-          : null;
-        const prompt = announcement
-          ? await announcement.reply({
-            content: 'If <@' + session.hostUserId + '> does not send the link in 1 minute, respond to this message with **nohost**.',
-            allowedMentions: { parse: [] },
-          })
-          : await thread.send({
-            content: 'If <@' + session.hostUserId + '> does not send the link in 1 minute, respond to this message with **nohost**.',
-            allowedMentions: { parse: [] },
-          });
-        await PickupQueue.updateOne(
-          { _id: session._id, status: 'active', hostUserId: session.hostUserId, hostTimeoutMessageId: null },
-          { $set: { hostTimeoutMessageId: prompt.id, hostLinkDeadlineAt: null } },
-        );
-      }
-      return;
-    }
+    // The nohost instructions are posted immediately when a host is elected.
+    // Keep the deadline in the session so early nohost replies are rejected.
     if (['high_rank', 'host_vote', 'active'].includes(session.status) && session.threadCreatedAt &&
         Date.now() - new Date(session.threadCreatedAt).getTime() >= SESSION_TIMEOUT) {
       await finishPickup(client, session, false);
@@ -759,6 +745,8 @@ async function handleMessage(message) {
     if (response === 'nohost' &&
         message.reference?.messageId &&
         message.reference.messageId === session.hostTimeoutMessageId &&
+        session.hostLinkDeadlineAt &&
+        Date.now() >= new Date(session.hostLinkDeadlineAt).getTime() &&
         session.entries.some(entry => entry.userId === message.author.id)) {
       const failedHostId = session.hostUserId;
       const updated = await PickupQueue.findOneAndUpdate(
