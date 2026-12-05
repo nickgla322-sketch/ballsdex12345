@@ -35,12 +35,24 @@ function queueEmbed(session) {
   const players = session.entries.length
     ? session.entries.map((entry, index) => '**' + (index + 1) + '.** <@' + entry.userId + '> - **' + (entry.position || 'Position not set') + '**').join('\n')
     : 'Nobody has joined yet. Be the first!';
+  const logs = (session.activityLogs || []).slice(-3);
+  const activity = logs.length
+    ? logs.map(event => {
+      const time = Math.floor(new Date(event.timestamp).getTime() / 1000);
+      return event.action === 'joined'
+        ? '• <@' + event.userId + '> joined as **' + event.position + '** — <t:' + time + ':t>'
+        : '• <@' + event.userId + '> left and was **' + event.position + '** — <t:' + time + ':t>';
+    }).join('\n')
+    : 'No recent activity.';
   return new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle('Pickup Queue')
     .setDescription('Click **Join Queue** and choose your position. Each position can only be selected by one player. Once all 4 positions are filled, the bot randomly splits everyone into a 2v2.')
-    .addFields({ name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: players })
-    .setFooter({ text: 'If nobody joins within 20 minutes, this queue resets.' })
+    .addFields(
+      { name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: players },
+      { name: 'Recent Activity', value: activity },
+    )
+    .setFooter({ text: 'The queue resets after 20 minutes without any join/leave activity. Showing the last 3 events.' })
     .setTimestamp();
 }
 
@@ -75,7 +87,7 @@ async function mainChannel(client) {
 async function postQueue(client, session) {
   const channel = await mainChannel(client);
   const message = await channel.send({ embeds: [queueEmbed(session)], components: [queueButtons()], allowedMentions: { parse: [] } });
-  await PickupQueue.updateOne({ _id: session._id }, { $set: { queueMessageId: message.id, channelId: channel.id, guildId: channel.guildId } });
+  await PickupQueue.updateOne({ _id: session._id }, { $set: { queueMessageId: message.id, channelId: channel.id, guildId: channel.guildId, lastActivityAt: session.lastActivityAt || new Date() } });
 }
 
 async function updateQueuePost(client, session, disabled = false) {
@@ -123,7 +135,7 @@ async function finishPickup(client, session, noHost = false) {
   const reset = await PickupQueue.findOneAndUpdate(
     { _id: session._id, status: { $in: ['high_rank', 'host_vote', 'active'] } },
     { $set: {
-      status: 'waiting', entries: [], teams: [], threadId: null, threadCreatedAt: null,
+      status: 'waiting', entries: [], activityLogs: [], lastActivityAt: new Date(), teams: [], threadId: null, threadCreatedAt: null,
       highRankDeadlineAt: null, activeStatusMessageId: null, hostingMessageId: null, hostUserId: null,
       noHostVotes: [], queueMessageId: null,
     } },
@@ -249,11 +261,22 @@ async function tick(client) {
     if (session.status === 'waiting') {
       const channel = await mainChannel(client);
       const message = session.queueMessageId ? await channel.messages.fetch(session.queueMessageId).catch(() => null) : null;
-      if (!message || (session.entries.length === 0 && Date.now() - message.createdTimestamp >= QUEUE_TIMEOUT)) {
-        if (message) await message.delete().catch(() => {});
-        const fresh = await PickupQueue.findOneAndUpdate(
-          { _id: session._id, status: 'waiting', entries: { $size: 0 } },
+      if (!message) {
+        const recovered = await PickupQueue.findOneAndUpdate(
+          { _id: session._id, status: 'waiting' },
           { $set: { queueMessageId: null } },
+          { new: true },
+        );
+        if (recovered) await postQueue(client, recovered);
+        return;
+      }
+      const lastActivity = session.lastActivityAt ? new Date(session.lastActivityAt).getTime() : message.createdTimestamp;
+      if (Date.now() - lastActivity >= QUEUE_TIMEOUT) {
+        await message.delete().catch(() => {});
+        const cutoff = new Date(Date.now() - QUEUE_TIMEOUT);
+        const fresh = await PickupQueue.findOneAndUpdate(
+          { _id: session._id, status: 'waiting', lastActivityAt: { $lte: cutoff } },
+          { $set: { entries: [], activityLogs: [], lastActivityAt: new Date(), queueMessageId: null } },
           { new: true },
         );
         if (fresh) await postQueue(client, fresh);
@@ -311,7 +334,11 @@ async function handleButton(interaction) {
     }
     const updated = await PickupQueue.findOneAndUpdate(
       { _id: session._id, status: 'waiting', 'entries.userId': interaction.user.id },
-      { $pull: { entries: { userId: interaction.user.id } } },
+      {
+        $pull: { entries: { userId: interaction.user.id } },
+        $push: { activityLogs: { $each: [{ userId: interaction.user.id, action: 'left', position: session.entries.find(entry => entry.userId === interaction.user.id).position, timestamp: new Date() }], $slice: -3 } },
+        $set: { lastActivityAt: new Date() },
+      },
       { new: true },
     );
     if (updated) await updateQueuePost(interaction.client, updated);
@@ -355,7 +382,13 @@ async function handleSelect(interaction) {
       'entries.position': { $ne: position },
       $expr: { $lt: [{ $size: '$entries' }, TOTAL_PLAYERS] },
     },
-    { $push: { entries: { userId: interaction.user.id, username: interaction.user.username, position, joinedAt: new Date() } } },
+    {
+        $push: {
+          entries: { userId: interaction.user.id, username: interaction.user.username, position, joinedAt: new Date() },
+          activityLogs: { $each: [{ userId: interaction.user.id, action: 'joined', position, timestamp: new Date() }], $slice: -3 },
+        },
+        $set: { lastActivityAt: new Date() },
+      },
     { new: true },
   );
   if (!updated) {
