@@ -597,7 +597,7 @@ async function tick(client) {
       return;
     }
     if (session.status === 'active' && session.hostIsHighRank && session.hostLinkDeadlineAt && Date.now() >= new Date(session.hostLinkDeadlineAt).getTime() && !session.hostLinkReceivedAt) {
-      await finishPickup(client, session, false, 'The selected high-rank host did not provide the PS link within 30 minutes. This pickup has been cancelled and a new queue is open below.');
+      await finishPickup(client, session, false, 'The selected high-rank host did not provide the PS link within 25 minutes. This pickup has been cancelled and a new queue is open below.');
       return;
     }
     if (session.status === 'active' && !session.hostIsHighRank && session.hostLinkDeadlineAt &&
