@@ -1,4 +1,4 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, StringSelectMenuBuilder } = require('discord.js');
 const PickupQueue = require('../models/pickupQueue');
 
 const CHANNEL_ID = '1561496621760643093';
@@ -9,6 +9,7 @@ const TOTAL_PLAYERS = TEAM_SIZE * 2;
 const QUEUE_TIMEOUT = 20 * 60 * 1000;
 const HIGH_RANK_WAIT = 60 * 1000;
 const SESSION_TIMEOUT = 30 * 60 * 1000;
+const POSITIONS = ['Attacker', 'Midfielder', 'Defender', 'GK'];
 
 let watcher;
 let checking = false;
@@ -37,7 +38,7 @@ function queueEmbed(session) {
   return new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle('Pickup Queue')
-    .setDescription('Join below. Once 4 players have joined, the bot randomly splits everyone into a 2v2.')
+    .setDescription('Click **Join Queue** and choose your position. Each position can only be selected by one player. Once all 4 positions are filled, the bot randomly splits everyone into a 2v2.')
     .addFields({ name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: players })
     .setFooter({ text: 'If nobody joins within 20 minutes, this queue resets.' })
     .setTimestamp();
@@ -289,43 +290,33 @@ async function handleButton(interaction) {
     if (session.entries.some(entry => entry.userId === interaction.user.id)) {
       return interaction.reply({ content: 'You are already in the queue.', flags: MessageFlags.Ephemeral });
     }
-    const updated = await PickupQueue.findOneAndUpdate(
-      { _id: session._id, status: 'waiting', $expr: {
-        $and: [
-          { $lt: [{ $size: '$entries' }, TOTAL_PLAYERS] },
-          { $not: [{ $in: [interaction.user.id, { $map: { input: '$entries', as: 'entry', in: '$$entry.userId' } }] }] },
-        ],
-      } },
-      { $push: { entries: { userId: interaction.user.id, username: interaction.user.username, joinedAt: new Date() } } },
-      { new: true },
-    );
-    if (!updated) return interaction.reply({ content: 'The queue just filled or changed. Please try again.', flags: MessageFlags.Ephemeral });
-
-    if (updated.entries.length === TOTAL_PLAYERS) {
-      const teams = makeTeams(updated.entries);
-      const prepared = await PickupQueue.findOneAndUpdate(
-        { _id: updated._id, status: 'waiting', $expr: { $eq: [{ $size: '$entries' }, TOTAL_PLAYERS] } },
-        { $set: { status: 'high_rank', teams, threadCreatedAt: new Date(), highRankDeadlineAt: new Date(Date.now() + HIGH_RANK_WAIT), noHostVotes: [] } },
-        { new: true },
-      );
-      if (prepared) {
-        await updateQueuePost(interaction.client, prepared, true);
-        await createHostingThread(interaction.client, prepared);
-      }
-    } else {
-      await updateQueuePost(interaction.client, updated);
-      if (updated.entries.length === 2) {
-        const channel = await mainChannel(interaction.client);
-        await channel.send({
-          content: '2 people have joined the Queue, <@&' + PING_ROLE_ID + '> join up!',
-          allowedMentions: { roles: [PING_ROLE_ID] },
-        });
-      }
-    }
-    return interaction.reply({ content: updated.entries.length === TOTAL_PLAYERS ? 'You joined! The teams and hosting thread have been created.' : 'You joined the pickup queue (' + updated.entries.length + '/' + TOTAL_PLAYERS + ').', flags: MessageFlags.Ephemeral });
+    const available = POSITIONS.filter(position => !session.entries.some(entry => entry.position === position));
+    if (!available.length) return interaction.reply({ content: 'All positions have been filled.', flags: MessageFlags.Ephemeral });
+    const menu = new StringSelectMenuBuilder()
+      .setCustomId('pickup_position_select')
+      .setPlaceholder('Choose your position')
+      .addOptions(available.map(position => ({ label: position, value: position })));
+    return interaction.reply({
+      content: 'Choose the position you want to play:',
+      components: [new ActionRowBuilder().addComponents(menu)],
+      flags: MessageFlags.Ephemeral,
+    });
   }
 
   if (interaction.customId === 'pickup_queue_leave') {
+    const session = await PickupQueue.findOne({ key: 'main', status: 'waiting' });
+    if (!session || !session.entries.some(entry => entry.userId === interaction.user.id)) {
+      return interaction.reply({ content: 'You are not in the current queue.', flags: MessageFlags.Ephemeral });
+    }
+    const updated = await PickupQueue.findOneAndUpdate(
+      { _id: session._id, status: 'waiting', 'entries.userId': interaction.user.id },
+      { $pull: { entries: { userId: interaction.user.id } } },
+      { new: true },
+    );
+    if (updated) await updateQueuePost(interaction.client, updated);
+    return interaction.reply({ content: 'You left the queue.', flags: MessageFlags.Ephemeral });
+  }
+
     const session = await PickupQueue.findOne({ key: 'main', status: 'waiting' });
     if (!session || !session.entries.some(entry => entry.userId === interaction.user.id)) {
       return interaction.reply({ content: 'You are not in the current queue.', flags: MessageFlags.Ephemeral });
@@ -352,6 +343,66 @@ async function handleButton(interaction) {
   }
 }
 
+
+async function handleSelect(interaction) {
+  if (interaction.customId !== 'pickup_position_select') return;
+  const position = interaction.values[0];
+  if (!POSITIONS.includes(position)) {
+    return interaction.reply({ content: 'That position is not valid.', flags: MessageFlags.Ephemeral });
+  }
+  const session = await PickupQueue.findOne({ key: 'main', status: 'waiting' });
+  if (!session) {
+    return interaction.update({ content: 'A pickup is already in progress. Please wait until it ends.', components: [] });
+  }
+  if (session.entries.some(entry => entry.userId === interaction.user.id)) {
+    return interaction.update({ content: 'You are already in the queue.', components: [] });
+  }
+  if (session.entries.some(entry => entry.position === position)) {
+    return interaction.update({ content: 'That position was just taken. Click Join Queue again to choose another available position.', components: [] });
+  }
+  const updated = await PickupQueue.findOneAndUpdate(
+    {
+      _id: session._id,
+      status: 'waiting',
+      'entries.userId': { $ne: interaction.user.id },
+      'entries.position': { $ne: position },
+      $expr: { $lt: [{ $size: '$entries' }, TOTAL_PLAYERS] },
+    },
+    { $push: { entries: { userId: interaction.user.id, username: interaction.user.username, position, joinedAt: new Date() } } },
+    { new: true },
+  );
+  if (!updated) {
+    return interaction.update({ content: 'That position was just taken or the queue filled. Please try again.', components: [] });
+  }
+
+  await interaction.update({
+    content: 'You joined as **' + position + '** (' + updated.entries.length + '/' + TOTAL_PLAYERS + ').',
+    components: [],
+  });
+
+  if (updated.entries.length === TOTAL_PLAYERS) {
+    const teams = makeTeams(updated.entries);
+    const prepared = await PickupQueue.findOneAndUpdate(
+      { _id: updated._id, status: 'waiting', $expr: { $eq: [{ $size: '$entries' }, TOTAL_PLAYERS] } },
+      { $set: { status: 'high_rank', teams, threadCreatedAt: new Date(), highRankDeadlineAt: new Date(Date.now() + HIGH_RANK_WAIT), noHostVotes: [] } },
+      { new: true },
+    );
+    if (prepared) {
+      await updateQueuePost(interaction.client, prepared, true);
+      await createHostingThread(interaction.client, prepared);
+    }
+  } else {
+    await updateQueuePost(interaction.client, updated);
+    if (updated.entries.length === 2) {
+      const channel = await mainChannel(interaction.client);
+      await channel.send({
+        content: '2 people have joined the Queue, <@&' + PING_ROLE_ID + '> join up!',
+        allowedMentions: { roles: [PING_ROLE_ID] },
+      });
+    }
+  }
+}
+
 async function handleMessage(message) {
   if (!message.guild || message.author.bot || !message.channel.isThread()) return;
   const session = await PickupQueue.findOne({ key: 'main', threadId: message.channel.id, status: 'host_vote' });
@@ -374,4 +425,4 @@ async function handleMessage(message) {
   }
 }
 
-module.exports = { initialize, handleButton, handleMessage };
+module.exports = { initialize, handleButton, handleSelect, handleMessage };
