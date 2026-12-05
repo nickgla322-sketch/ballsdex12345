@@ -18,7 +18,8 @@ keepAlive();
     intents: [
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildMembers,
-      GatewayIntentBits.GuildMessages
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.MessageContent
     ]
   });
 
@@ -62,6 +63,13 @@ keepAlive();
   // ⭐ READY EVENT
   client.once('clientReady', async () => {
     console.log(`🤖 Logged in as ${client.user.tag}`);
+
+    try {
+      await require('./utils/pickupManager').initialize(client);
+      console.log('✅ Automatic pickup queue initialized.');
+    } catch (error) {
+      console.error('❌ Failed to initialize pickup queue:', error);
+    }
 
     const rest = new REST({ version: '10' }).setToken(process.env.TOKEN);
 
