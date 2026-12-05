@@ -1,0 +1,345 @@
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags } = require('discord.js');
+const PickupQueue = require('../models/pickupQueue');
+
+const CHANNEL_ID = '1561496621760643093';
+const PING_ROLE_ID = '1374495301741580469';
+const HIGH_RANK_ROLE_ID = '1561183666976202832';
+const TEAM_SIZE = 2;
+const TOTAL_PLAYERS = TEAM_SIZE * 2;
+const QUEUE_TIMEOUT = 20 * 60 * 1000;
+const HIGH_RANK_WAIT = 60 * 1000;
+const SESSION_TIMEOUT = 30 * 60 * 1000;
+
+let watcher;
+let checking = false;
+
+function shuffle(items) {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+function makeTeams(entries) {
+  const randomized = shuffle(entries);
+  return [
+    { teamNumber: 1, entries: randomized.slice(0, TEAM_SIZE) },
+    { teamNumber: 2, entries: randomized.slice(TEAM_SIZE, TOTAL_PLAYERS) },
+  ];
+}
+
+function queueEmbed(session) {
+  const players = session.entries.length
+    ? session.entries.map((entry, index) => '**' + (index + 1) + '.** <@' + entry.userId + '>').join('\n')
+    : 'Nobody has joined yet. Be the first!';
+  return new EmbedBuilder()
+    .setColor(0x5865f2)
+    .setTitle('Pickup Queue')
+    .setDescription('Join below. Once 4 players have joined, the bot randomly splits everyone into a 2v2.')
+    .addFields({ name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: players })
+    .setFooter({ text: 'If nobody joins within 20 minutes, this queue resets.' })
+    .setTimestamp();
+}
+
+function queueButtons(disabled = false) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('pickup_queue_join').setLabel('Join Queue').setStyle(ButtonStyle.Success).setDisabled(disabled),
+    new ButtonBuilder().setCustomId('pickup_queue_leave').setLabel('Leave Queue').setStyle(ButtonStyle.Secondary).setDisabled(disabled),
+  );
+}
+
+function teamsEmbed(teams) {
+  const format = team => team.entries.map(entry => '<@' + entry.userId + '>').join('\n');
+  return new EmbedBuilder()
+    .setColor(0x2ecc71)
+    .setTitle('Pickup Teams')
+    .addFields(
+      { name: '🔵 Team 1', value: format(teams[0]), inline: true },
+      { name: '🔴 Team 2', value: format(teams[1]), inline: true },
+    )
+    .setFooter({ text: 'Random teams • 2v2 test • One 10-minute game' })
+    .setTimestamp();
+}
+
+async function mainChannel(client) {
+  const channel = await client.channels.fetch(CHANNEL_ID);
+  if (!channel || !channel.isTextBased() || !channel.messages) {
+    throw new Error('Pickup channel ' + CHANNEL_ID + ' is unavailable or not a text channel.');
+  }
+  return channel;
+}
+
+async function postQueue(client, session) {
+  const channel = await mainChannel(client);
+  const message = await channel.send({ embeds: [queueEmbed(session)], components: [queueButtons()], allowedMentions: { parse: [] } });
+  await PickupQueue.updateOne({ _id: session._id }, { $set: { queueMessageId: message.id, channelId: channel.id, guildId: channel.guildId } });
+}
+
+async function updateQueuePost(client, session, disabled = false) {
+  const channel = await mainChannel(client);
+  const message = session.queueMessageId ? await channel.messages.fetch(session.queueMessageId).catch(() => null) : null;
+  if (!message) return postQueue(client, session);
+  await message.edit({ embeds: [queueEmbed(session)], components: [queueButtons(disabled)], allowedMentions: { parse: [] } });
+}
+
+async function getSession(client) {
+  const channel = await mainChannel(client);
+  let session = await PickupQueue.findOne({ key: 'main' });
+  if (!session) {
+    session = await PickupQueue.create({ key: 'main', guildId: channel.guildId, channelId: channel.id, status: 'waiting', entries: [], teams: [] });
+  }
+  if (session.status === 'waiting' && !session.queueMessageId) {
+    await postQueue(client, session);
+  } else if (session.status !== 'waiting') {
+    await updateQueuePost(client, session, true).catch(() => {});
+  }
+  return PickupQueue.findOne({ key: 'main' });
+}
+
+async function closeOldThread(client, session) {
+  if (session.activeStatusMessageId) {
+    const channel = await mainChannel(client);
+    const statusMessage = await channel.messages.fetch(session.activeStatusMessageId).catch(() => null);
+    if (statusMessage) await statusMessage.delete().catch(() => {});
+  }
+  if (session.threadId) {
+    const thread = await client.channels.fetch(session.threadId).catch(() => null);
+    if (thread && typeof thread.delete === 'function') await thread.delete('Pickup session ended').catch(() => {});
+  }
+}
+
+async function finishPickup(client, session, noHost = false) {
+  const reset = await PickupQueue.findOneAndUpdate(
+    { _id: session._id, status: { $in: ['high_rank', 'host_vote', 'active'] } },
+    { $set: {
+      status: 'waiting', entries: [], teams: [], threadId: null, threadCreatedAt: null,
+      highRankDeadlineAt: null, activeStatusMessageId: null, hostUserId: null,
+      noHostVotes: [], queueMessageId: null,
+    } },
+    { new: true },
+  );
+  if (!reset) return;
+  await closeOldThread(client, session);
+  const channel = await mainChannel(client);
+  await channel.send({
+    content: noHost
+      ? 'All 4 players voted **nohost**. This pickup has been cancelled. A new queue is open below.'
+      : 'The 30-minute pickup session has ended. A new queue is open below.',
+    allowedMentions: { parse: [] },
+  });
+  await postQueue(client, reset);
+}
+
+async function activateHost(client, session, userId, sourceStatus) {
+  const updated = await PickupQueue.findOneAndUpdate(
+    { _id: session._id, status: sourceStatus, hostUserId: null },
+    { $set: { status: 'active', hostUserId: userId } },
+    { new: true },
+  );
+  if (!updated) return false;
+  const thread = await client.channels.fetch(updated.threadId).catch(() => null);
+  if (!thread || !thread.isTextBased()) return false;
+  const playerMentions = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
+  await thread.send({
+    content: playerMentions + '\n<@&' + PING_ROLE_ID + '> **<@' + userId + '> has claimed hosting!** They will provide the private server (PS) link. The match is one 10-minute game.',
+    allowedMentions: { users: [...updated.entries.map(entry => entry.userId), userId], roles: [PING_ROLE_ID] },
+  });
+  const channel = await mainChannel(client);
+  const statusMessage = await channel.send({
+    embeds: [new EmbedBuilder().setColor(0x2ecc71).setTitle('Pickup Active').addFields(
+      { name: '🔵 Team 1', value: updated.teams[0].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
+      { name: '🔴 Team 2', value: updated.teams[1].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
+      { name: 'Host', value: '<@' + userId + '>' },
+      { name: 'Match', value: 'One 10-minute game' },
+    ).setTimestamp()],
+    allowedMentions: { users: [...updated.entries.map(entry => entry.userId), userId] },
+  });
+  await PickupQueue.updateOne({ _id: updated._id }, { $set: { activeStatusMessageId: statusMessage.id } });
+  return true;
+}
+
+async function createHostingThread(client, session) {
+  const channel = await mainChannel(client);
+  const queueMessage = await channel.messages.fetch(session.queueMessageId);
+  const thread = await queueMessage.startThread({
+    name: 'Pickup Scrim',
+    autoArchiveDuration: 60,
+    reason: 'Pickup queue filled',
+  });
+  await Promise.allSettled(session.entries.map(entry => thread.members.add(entry.userId)));
+  const players = session.entries.map(entry => '<@' + entry.userId + '>').join(' ');
+  await thread.send({
+    content: players + ' <@&' + HIGH_RANK_ROLE_ID + '> A pickup has filled! Check the teams and hosting request below.',
+    allowedMentions: { users: session.entries.map(entry => entry.userId), roles: [HIGH_RANK_ROLE_ID] },
+  });
+  const hostEmbed = new EmbedBuilder()
+    .setColor(0xf1c40f)
+    .setTitle('High Rank Hosting')
+    .setDescription('A high rank has **1 minute** to claim hosting. Click **Host** if you can host the scrim and send the private server (PS) link. If nobody claims it within one minute, the players can decide who will host.')
+    .addFields({ name: 'Match format', value: '2v2 • One 10-minute game' })
+    .setTimestamp();
+  const hostButton = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('pickup_highrank_host:' + session._id).setLabel('Host').setStyle(ButtonStyle.Success),
+  );
+  await thread.send({ embeds: [hostEmbed], components: [hostButton], allowedMentions: { parse: [] } });
+  await PickupQueue.updateOne({ _id: session._id, status: 'high_rank' }, { $set: { threadId: thread.id } });
+}
+
+async function enterHostVote(client, session) {
+  const updated = await PickupQueue.findOneAndUpdate(
+    { _id: session._id, status: 'high_rank' },
+    { $set: { status: 'host_vote' } },
+    { new: true },
+  );
+  if (!updated) return;
+  const thread = await client.channels.fetch(updated.threadId).catch(() => null);
+  if (!thread || !thread.isTextBased()) return;
+  const players = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
+  await thread.send({
+    content: players + '\nNo high rank is currently available to host this scrim. Discuss who can host and send the private server (PS) link.\n\nIf someone can host, send **host** in this thread. If nobody can host, send **nohost**. Each player can vote once. If all 4 players vote nohost, the pickup will be cancelled automatically.\n\nThis pickup thread will close automatically after 30 minutes.',
+    allowedMentions: { users: updated.entries.map(entry => entry.userId) },
+  });
+}
+
+async function tick(client) {
+  if (checking) return;
+  checking = true;
+  try {
+    let session = await PickupQueue.findOne({ key: 'main' });
+    if (!session) {
+      await getSession(client);
+      return;
+    }
+    if (session.status === 'waiting') {
+      const channel = await mainChannel(client);
+      const message = session.queueMessageId ? await channel.messages.fetch(session.queueMessageId).catch(() => null) : null;
+      if (!message || (session.entries.length === 0 && Date.now() - message.createdTimestamp >= QUEUE_TIMEOUT)) {
+        if (message) await message.delete().catch(() => {});
+        const fresh = await PickupQueue.findOneAndUpdate(
+          { _id: session._id, status: 'waiting', entries: { $size: 0 } },
+          { $set: { queueMessageId: null } },
+          { new: true },
+        );
+        if (fresh) await postQueue(client, fresh);
+      }
+      return;
+    }
+    if (session.status === 'high_rank' && session.highRankDeadlineAt && Date.now() >= new Date(session.highRankDeadlineAt).getTime()) {
+      await enterHostVote(client, session);
+      return;
+    }
+    if (['high_rank', 'host_vote', 'active'].includes(session.status) && session.threadCreatedAt &&
+        Date.now() - new Date(session.threadCreatedAt).getTime() >= SESSION_TIMEOUT) {
+      await finishPickup(client, session, false);
+    }
+  } catch (error) {
+    console.error('Pickup background task failed:', error);
+  } finally {
+    checking = false;
+  }
+}
+
+async function initialize(client) {
+  await getSession(client);
+  if (!watcher) {
+    watcher = setInterval(() => tick(client), 5000);
+    watcher.unref();
+  }
+  await tick(client);
+}
+
+async function handleButton(interaction) {
+  if (interaction.customId === 'pickup_queue_join') {
+    const session = await PickupQueue.findOne({ key: 'main', status: 'waiting' });
+    if (!session) return interaction.reply({ content: 'A pickup is already in progress. Please wait until it ends.', flags: MessageFlags.Ephemeral });
+    if (session.entries.some(entry => entry.userId === interaction.user.id)) {
+      return interaction.reply({ content: 'You are already in the queue.', flags: MessageFlags.Ephemeral });
+    }
+    const updated = await PickupQueue.findOneAndUpdate(
+      { _id: session._id, status: 'waiting', $expr: {
+        $and: [
+          { $lt: [{ $size: '$entries' }, TOTAL_PLAYERS] },
+          { $not: [{ $in: [interaction.user.id, { $map: { input: '$entries', as: 'entry', in: '$$entry.userId' } }] }] },
+        ],
+      } },
+      { $push: { entries: { userId: interaction.user.id, username: interaction.user.username, joinedAt: new Date() } } },
+      { new: true },
+    );
+    if (!updated) return interaction.reply({ content: 'The queue just filled or changed. Please try again.', flags: MessageFlags.Ephemeral });
+
+    if (updated.entries.length === TOTAL_PLAYERS) {
+      const teams = makeTeams(updated.entries);
+      const prepared = await PickupQueue.findOneAndUpdate(
+        { _id: updated._id, status: 'waiting', $expr: { $eq: [{ $size: '$entries' }, TOTAL_PLAYERS] } },
+        { $set: { status: 'high_rank', teams, threadCreatedAt: new Date(), highRankDeadlineAt: new Date(Date.now() + HIGH_RANK_WAIT), noHostVotes: [] } },
+        { new: true },
+      );
+      if (prepared) {
+        await updateQueuePost(interaction.client, prepared, true);
+        await createHostingThread(interaction.client, prepared);
+      }
+    } else {
+      await updateQueuePost(interaction.client, updated);
+      if (updated.entries.length === 2) {
+        const channel = await mainChannel(interaction.client);
+        await channel.send({
+          content: '2 people have joined the Queue, <@&' + PING_ROLE_ID + '> join up!',
+          allowedMentions: { roles: [PING_ROLE_ID] },
+        });
+      }
+    }
+    return interaction.reply({ content: updated.entries.length === TOTAL_PLAYERS ? 'You joined! The teams and hosting thread have been created.' : 'You joined the pickup queue (' + updated.entries.length + '/' + TOTAL_PLAYERS + ').', flags: MessageFlags.Ephemeral });
+  }
+
+  if (interaction.customId === 'pickup_queue_leave') {
+    const session = await PickupQueue.findOne({ key: 'main', status: 'waiting' });
+    if (!session || !session.entries.some(entry => entry.userId === interaction.user.id)) {
+      return interaction.reply({ content: 'You are not in the current queue.', flags: MessageFlags.Ephemeral });
+    }
+    const updated = await PickupQueue.findOneAndUpdate(
+      { _id: session._id, status: 'waiting', 'entries.userId': interaction.user.id },
+      { $pull: { entries: { userId: interaction.user.id } } },
+      { new: true },
+    );
+    if (updated) await updateQueuePost(interaction.client, updated);
+    return interaction.reply({ content: 'You left the queue.', flags: MessageFlags.Ephemeral });
+  }
+
+  if (interaction.customId.startsWith('pickup_highrank_host:')) {
+    const id = interaction.customId.split(':')[1];
+    const session = await PickupQueue.findById(id);
+    if (!session || session.status !== 'high_rank') return interaction.reply({ content: 'The high-rank hosting window has closed.', flags: MessageFlags.Ephemeral });
+    const member = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
+    if (!member || !member.roles.cache.has(HIGH_RANK_ROLE_ID)) {
+      return interaction.reply({ content: 'Only the High Rank role can claim hosting during this one-minute window.', flags: MessageFlags.Ephemeral });
+    }
+    const claimed = await activateHost(interaction.client, session, interaction.user.id, 'high_rank');
+    return interaction.reply({ content: claimed ? 'You claimed hosting for this pickup.' : 'Someone already claimed hosting.', flags: MessageFlags.Ephemeral });
+  }
+}
+
+async function handleMessage(message) {
+  if (!message.guild || message.author.bot || !message.channel.isThread()) return;
+  const session = await PickupQueue.findOne({ key: 'main', threadId: message.channel.id, status: 'host_vote' });
+  if (!session || !session.entries.some(entry => entry.userId === message.author.id)) return;
+  const response = message.content.trim().toLowerCase();
+  if (response === 'host') {
+    const claimed = await activateHost(message.client, session, message.author.id, 'host_vote');
+    if (claimed) {
+      await message.reply({ content: '<@' + message.author.id + '> has claimed hosting. Please coordinate the private server (PS) link with everyone.', allowedMentions: { users: [message.author.id] } });
+    }
+  } else if (response === 'nohost') {
+    const updated = await PickupQueue.findOneAndUpdate(
+      { _id: session._id, status: 'host_vote', noHostVotes: { $ne: message.author.id } },
+      { $addToSet: { noHostVotes: message.author.id } },
+      { new: true },
+    );
+    if (!updated) return;
+    await message.reply({ content: 'No-host vote recorded (' + updated.noHostVotes.length + '/' + TOTAL_PLAYERS + ').', allowedMentions: { parse: [] } });
+    if (updated.noHostVotes.length >= TOTAL_PLAYERS) await finishPickup(message.client, updated, true);
+  }
+}
+
+module.exports = { initialize, handleButton, handleMessage };
