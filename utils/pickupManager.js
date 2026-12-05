@@ -35,7 +35,7 @@ function queueEmbed(session) {
   const players = session.entries.length
     ? session.entries.map((entry, index) => '**' + (index + 1) + '.** <@' + entry.userId + '> - **' + (entry.position || 'Position not set') + '**').join('\n')
     : 'Nobody has joined yet. Be the first!';
-  const logs = (session.activityLogs || []).slice(-3);
+  const logs = (session.activityLogs || []).slice(-3).reverse();
   const activity = logs.length
     ? logs.map(event => {
       const time = Math.floor(new Date(event.timestamp).getTime() / 1000);
