@@ -1,6 +1,7 @@
 const DepartedMembers = require('../models/departedMembers');
 const Teams = require('../models/teams');
 const Staffs = require('../models/staffs');
+const PlayerLoan = require('../models/playerLoan');
 
 function getStaffRoleId(position) {
   switch (position) {
@@ -16,14 +17,31 @@ module.exports = {
 
   async execute(member) {
     try {
-      const departed = await DepartedMembers.findOne({
-        guildId: member.guild.id,
-        userId: member.id,
-      });
+      const [departed, activeLoan] = await Promise.all([
+        DepartedMembers.findOne({ guildId: member.guild.id, userId: member.id }),
+        PlayerLoan.findOne({ guildId: member.guild.id, playerId: member.id, status: 'active' }).sort({ activatedAt: -1 }),
+      ]);
 
-      if (!departed || !departed.memberships?.length) return;
+      // The loan record remains active while the player is outside the server.
+      // It is the source of truth for their team when they rejoin.
+      const savedMemberships = departed?.memberships || [];
+      const membershipsToRestore = activeLoan
+        ? savedMemberships.filter(entry => entry.teamRoleId === activeLoan.destinationTeamRoleId)
+        : savedMemberships;
+      if (activeLoan && !membershipsToRestore.some(entry => entry.teamRoleId === activeLoan.destinationTeamRoleId)) {
+        membershipsToRestore.push({
+          teamRoleId: activeLoan.destinationTeamRoleId,
+          teamName: activeLoan.destinationTeamName,
+          staffRoleId: null,
+          position: null,
+        });
+      }
+      if (!membershipsToRestore.length) return;
 
-      const teamRoleIds = departed.memberships.map(entry => entry.teamRoleId);
+      const teamRoleIds = [...new Set([
+        ...membershipsToRestore.map(entry => entry.teamRoleId),
+        ...(activeLoan ? [activeLoan.originTeamRoleId] : []),
+      ])];
       const [teams, staffEntries] = await Promise.all([
         Teams.find({ roleId: { $in: teamRoleIds } }),
         Staffs.find({ userId: member.id, teamRoleId: { $in: teamRoleIds } }),
@@ -33,7 +51,19 @@ module.exports = {
       const staffByTeam = new Map(staffEntries.map(entry => [entry.teamRoleId, entry]));
       let restoreSucceeded = true;
 
-      for (const saved of departed.memberships) {
+      // Remove the old club role before restoring the loan destination. The
+      // loan duration and startedGameweek remain untouched in PlayerLoan, so
+      // gameweek completion continues counting normally while the player is away.
+      if (activeLoan && member.roles.cache.has(activeLoan.originTeamRoleId)) {
+        try {
+          await member.roles.remove(activeLoan.originTeamRoleId, 'Player is still on an active loan after rejoining');
+        } catch (error) {
+          restoreSucceeded = false;
+          console.error(`Failed to remove origin team role for loaned player ${member.id}:`, error);
+        }
+      }
+
+      for (const saved of membershipsToRestore) {
         const team = teamsByRole.get(saved.teamRoleId);
 
         // Do not restore roles for teams that have since been removed.
@@ -67,7 +97,7 @@ module.exports = {
       }
 
       // Only clear the saved record after every attempted role restore succeeds.
-      if (restoreSucceeded) {
+      if (restoreSucceeded && departed) {
         await DepartedMembers.deleteOne({
           guildId: member.guild.id,
           userId: member.id,
