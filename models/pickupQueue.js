@@ -5,7 +5,7 @@ const pickupEntrySchema = new mongoose.Schema({
   username: { type: String, required: true },
   position: {
     type: String,
-    enum: ['Attacker', 'Midfielder/Defender', 'GK'],
+    enum: ['Attacker', 'Midfielder', 'Defender', 'GK', 'Midfielder/Defender'],
     required: true,
   },
   joinedAt: { type: Date, default: Date.now },
