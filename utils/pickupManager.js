@@ -9,6 +9,7 @@ const TEAM_SIZE = 2;
 const TOTAL_PLAYERS = 3;
 const QUEUE_TIMEOUT = 20 * 60 * 1000;
 const HIGH_RANK_WAIT = 60 * 1000;
+const HOST_LINK_WAIT = 3 * 60 * 1000;
 const SESSION_TIMEOUT = 30 * 60 * 1000;
 const POSITIONS = ['Attacker', 'Midfielder', 'Defender', 'GK'];
 
@@ -301,6 +302,10 @@ async function finishPickup(client, session, noHost = false) {
     { $set: {
       status: 'waiting', entries: [], activityLogs: [], lastActivityAt: new Date(), teams: [], threadId: null, threadCreatedAt: null,
       highRankDeadlineAt: null, activeStatusMessageId: null, hostingMessageId: null, hostUserId: null,
+      failedHostUserIds: [],
+      hostLinkDeadlineAt: null,
+      hostAnnouncementMessageId: null,
+      hostTimeoutMessageId: null,
       noHostVotes: [], queueMessageId: null,
     } },
     { new: true },
@@ -310,7 +315,7 @@ async function finishPickup(client, session, noHost = false) {
   const channel = await mainChannel(client);
   await channel.send({
     content: noHost
-      ? 'All 3 players voted **nohost**. This pickup has been cancelled. A new queue is open below.'
+      ? 'Three hosting attempts ended without a private server link. This pickup has been cancelled. A new queue is open below.'
       : 'The 30-minute pickup session has ended. A new queue is open below.',
     allowedMentions: { parse: [] },
   });
@@ -318,29 +323,43 @@ async function finishPickup(client, session, noHost = false) {
 }
 
 async function activateHost(client, session, userId, sourceStatus) {
+  if ((session.failedHostUserIds || []).includes(userId)) return false;
   const updated = await PickupQueue.findOneAndUpdate(
-    { _id: session._id, status: sourceStatus, hostUserId: null },
-    { $set: { status: 'active', hostUserId: userId } },
+    { _id: session._id, status: sourceStatus, hostUserId: null, failedHostUserIds: { $ne: userId } },
+    { $set: {
+      status: 'active',
+      hostUserId: userId,
+      hostLinkDeadlineAt: new Date(Date.now() + HOST_LINK_WAIT),
+      hostAnnouncementMessageId: null,
+      hostTimeoutMessageId: null,
+    } },
     { new: true },
   );
   if (!updated) return false;
   const thread = await client.channels.fetch(updated.threadId).catch(() => null);
   if (!thread || !thread.isTextBased()) return false;
 
-  const announcement = '<@' + userId + '> has claimed hosting for this pickup and will send the private server (PS) link shortly.';
+  const announcement = '<@' + userId + '> has been elected to host the match. Please send the private server link within **3 minutes**.';
   if (updated.hostingMessageId) {
     const prompt = await thread.messages.fetch(updated.hostingMessageId).catch(() => null);
     if (prompt) {
       await prompt.edit({
-        embeds: [new EmbedBuilder().setColor(0x2ecc71).setTitle('Hosting Claimed').setDescription(announcement)],
+        embeds: [new EmbedBuilder().setColor(0x2ecc71).setTitle('Host Selected').setDescription(announcement)],
         components: [new ActionRowBuilder().addComponents(
-          new ButtonBuilder().setCustomId('pickup_host_claimed').setLabel('Host Claimed').setStyle(ButtonStyle.Success).setDisabled(true),
+          new ButtonBuilder().setCustomId('pickup_host_claimed').setLabel('Host Selected').setStyle(ButtonStyle.Success).setDisabled(true),
         )],
         allowedMentions: { parse: [] },
       }).catch(() => {});
     }
   }
-  await thread.send({ content: announcement, allowedMentions: { users: [userId] } });
+  const announcementMessage = await thread.send({
+    content: announcement,
+    allowedMentions: { users: [userId] },
+  });
+  await PickupQueue.updateOne(
+    { _id: updated._id, status: 'active', hostUserId: userId },
+    { $set: { hostAnnouncementMessageId: announcementMessage.id } },
+  );
 
   const channel = await mainChannel(client);
   if (updated.queueMessageId) {
@@ -466,6 +485,29 @@ async function tick(client) {
       await enterHostVote(client, session);
       return;
     }
+    if (session.status === 'active' && session.hostLinkDeadlineAt &&
+        Date.now() >= new Date(session.hostLinkDeadlineAt).getTime() && !session.hostTimeoutMessageId) {
+      const thread = await client.channels.fetch(session.threadId).catch(() => null);
+      if (thread && thread.isTextBased()) {
+        const announcement = session.hostAnnouncementMessageId
+          ? await thread.messages.fetch(session.hostAnnouncementMessageId).catch(() => null)
+          : null;
+        const prompt = announcement
+          ? await announcement.reply({
+            content: 'No private server link was provided within 3 minutes. Reply to **this message** with **nohost** and another host will be selected.',
+            allowedMentions: { parse: [] },
+          })
+          : await thread.send({
+            content: 'No private server link was provided within 3 minutes. Reply to **this message** with **nohost** and another host will be selected.',
+            allowedMentions: { parse: [] },
+          });
+        await PickupQueue.updateOne(
+          { _id: session._id, status: 'active', hostUserId: session.hostUserId, hostTimeoutMessageId: null },
+          { $set: { hostTimeoutMessageId: prompt.id, hostLinkDeadlineAt: null } },
+        );
+      }
+      return;
+    }
     if (['high_rank', 'host_vote', 'active'].includes(session.status) && session.threadCreatedAt &&
         Date.now() - new Date(session.threadCreatedAt).getTime() >= SESSION_TIMEOUT) {
       await finishPickup(client, session, false);
@@ -526,6 +568,10 @@ async function initialize(client) {
           activeStatusMessageId: null,
           hostingMessageId: null,
           hostUserId: null,
+          failedHostUserIds: [],
+          hostLinkDeadlineAt: null,
+          hostAnnouncementMessageId: null,
+          hostTimeoutMessageId: null,
           noHostVotes: [],
           queueMessageId: null,
           channelId: channel.id,
@@ -643,7 +689,7 @@ async function handleSelect(interaction) {
     const teams = makeTeams(updated.entries);
     const prepared = await PickupQueue.findOneAndUpdate(
       { _id: updated._id, status: 'waiting', $expr: { $eq: [{ $size: '$entries' }, TOTAL_PLAYERS] } },
-      { $set: { status: 'high_rank', teams, threadCreatedAt: new Date(), highRankDeadlineAt: new Date(Date.now() + HIGH_RANK_WAIT), noHostVotes: [] } },
+      { $set: { status: 'high_rank', teams, threadCreatedAt: new Date(), highRankDeadlineAt: new Date(Date.now() + HIGH_RANK_WAIT), failedHostUserIds: [], hostLinkDeadlineAt: null, hostAnnouncementMessageId: null, hostTimeoutMessageId: null, noHostVotes: [] } },
       { new: true },
     );
     if (prepared) {
@@ -674,11 +720,80 @@ async function handleSelect(interaction) {
 
 async function handleMessage(message) {
   if (!message.guild || message.author.bot || !message.channel.isThread()) return;
-  const session = await PickupQueue.findOne({ key: 'main', threadId: message.channel.id, status: 'host_vote' });
-  if (!session || !session.entries.some(entry => entry.userId === message.author.id)) return;
+  const session = await PickupQueue.findOne({
+    key: 'main',
+    threadId: message.channel.id,
+    status: { $in: ['host_vote', 'active'] },
+  });
+  if (!session) return;
+
   const response = message.content.trim().toLowerCase();
+  const isPrivateServerLink = /https?:\/\/(?:www\.)?roblox\.com\/[^\s]*?(?:privateServerLinkCode=|\/share\?code=)/i.test(message.content);
+
+  if (session.status === 'active') {
+    if (message.author.id === session.hostUserId && isPrivateServerLink) {
+      const saved = await PickupQueue.updateOne(
+        { _id: session._id, status: 'active', hostUserId: message.author.id, hostLinkDeadlineAt: { $ne: null } },
+        { $set: { hostLinkDeadlineAt: null, hostTimeoutMessageId: null } },
+      );
+      if (saved.modifiedCount) {
+        await message.reply({ content: 'Private server link received. The match is ready to go!', allowedMentions: { parse: [] } });
+      }
+      return;
+    }
+
+    if (response === 'nohost' &&
+        message.reference?.messageId &&
+        message.reference.messageId === session.hostTimeoutMessageId &&
+        session.entries.some(entry => entry.userId === message.author.id)) {
+      const failedHostId = session.hostUserId;
+      const updated = await PickupQueue.findOneAndUpdate(
+        {
+          _id: session._id,
+          status: 'active',
+          hostUserId: failedHostId,
+          hostTimeoutMessageId: message.reference.messageId,
+          failedHostUserIds: { $ne: failedHostId },
+        },
+        {
+          $addToSet: { failedHostUserIds: failedHostId },
+          $set: {
+            status: 'host_vote',
+            hostUserId: null,
+            hostLinkDeadlineAt: null,
+            hostAnnouncementMessageId: null,
+            hostTimeoutMessageId: null,
+            noHostVotes: [],
+          },
+        },
+        { new: true },
+      );
+      if (!updated) return;
+      if (updated.failedHostUserIds.length >= 3) {
+        await message.reply({ content: 'That was the third failed hosting attempt. This pickup is being ended.', allowedMentions: { parse: [] } });
+        await finishPickup(message.client, updated, true);
+        return;
+      }
+      await message.reply({
+        content: '<@' + failedHostId + '> has been removed from hosting for this pickup. (' +
+          updated.failedHostUserIds.length + '/3 failed attempts.) Another eligible host can now send **host**.',
+        allowedMentions: { users: [failedHostId] },
+      });
+      return;
+    }
+    return;
+  }
+
+  if (!session.entries.some(entry => entry.userId === message.author.id)) return;
   if (response === 'host') {
-    await activateHost(message.client, session, message.author.id, 'host_vote');
+    if ((session.failedHostUserIds || []).includes(message.author.id)) {
+      await message.reply({ content: 'You cannot host this pickup because you previously failed to provide its private server link.', allowedMentions: { parse: [] } });
+      return;
+    }
+    const claimed = await activateHost(message.client, session, message.author.id, 'host_vote');
+    if (!claimed) {
+      await message.reply({ content: 'Someone else may have already claimed hosting, or you are not eligible to host again.', allowedMentions: { parse: [] } });
+    }
   } else if (response === 'nohost') {
     const updated = await PickupQueue.findOneAndUpdate(
       { _id: session._id, status: 'host_vote', noHostVotes: { $ne: message.author.id } },
@@ -722,6 +837,10 @@ async function handleThreadDelete(thread, client) {
         activeStatusMessageId: null,
         hostingMessageId: null,
         hostUserId: null,
+        failedHostUserIds: [],
+        hostLinkDeadlineAt: null,
+        hostAnnouncementMessageId: null,
+        hostTimeoutMessageId: null,
         noHostVotes: [],
         queueMessageId: null,
       },
