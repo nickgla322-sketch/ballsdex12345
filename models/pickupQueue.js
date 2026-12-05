@@ -17,6 +17,7 @@ const pickupQueueSchema = new mongoose.Schema({
   guildId: { type: String, required: true, index: true },
   channelId: { type: String, required: true },
   queueMessageId: { type: String, default: null },
+  twoPlayerPingSent: { type: Boolean, default: false },
   status: { type: String, enum: ['waiting', 'high_rank', 'host_vote', 'active'], default: 'waiting', index: true },
   entries: { type: [pickupEntrySchema], default: [] },
   activityLogs: {
