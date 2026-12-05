@@ -459,6 +459,8 @@ module.exports = {
       });
     }
 
+    module.exports.startExpiryWatcher(interaction.client);
+
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     const message = await interaction.channel.send({
