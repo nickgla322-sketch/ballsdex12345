@@ -296,7 +296,7 @@ async function closeOldThread(client, session) {
   }
 }
 
-async function finishPickup(client, session, noHost = false) {
+async function finishPickup(client, session, noHost = false, customNotice = null) {
   const reset = await PickupQueue.findOneAndUpdate(
     { _id: session._id, status: { $in: ['high_rank', 'host_vote', 'active'] } },
     { $set: {
@@ -314,9 +314,9 @@ async function finishPickup(client, session, noHost = false) {
   await closeOldThread(client, session);
   const channel = await mainChannel(client);
   await channel.send({
-    content: noHost
+    content: customNotice || (noHost
       ? 'Three hosting attempts ended without a private server link. This pickup has been cancelled. A new queue is open below.'
-      : 'The 30-minute pickup session has ended. A new queue is open below.',
+      : 'The 30-minute pickup session has ended. A new queue is open below.'),
     allowedMentions: { parse: [] },
   });
   await postQueue(client, reset);
@@ -778,9 +778,15 @@ async function handleMessage(message) {
       if (!updated) return;
       if (updated.failedHostUserIds.length >= 3) {
         await message.reply({
-          content: 'That was the third failed hosting attempt. The pickup thread will stay open. A new host is needed—please arrange for another eligible person to host and send **host** here.',
+          content: 'Too many hosts were selected and none of them were found. Deleting pickup thread.',
           allowedMentions: { parse: [] },
         });
+        await finishPickup(
+          message.client,
+          updated,
+          true,
+          'Too many hosts were selected and none of them were found. Deleting pickup thread. A new queue is open below.',
+        );
         return;
       }
       await message.reply({
