@@ -208,6 +208,7 @@ async function completeQueueIfFull(interaction, queue) {
       autoArchiveDuration: 60,
       reason: 'Pickup queue filled',
     });
+    await Promise.allSettled(completed.entries.map(entry => thread.members.add(entry.userId)));
     await thread.send({
       embeds: [buildTeamsEmbed(completed.teams)],
       allowedMentions: { parse: [] },
