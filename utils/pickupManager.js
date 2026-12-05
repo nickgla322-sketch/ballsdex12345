@@ -5,7 +5,7 @@ const CHANNEL_ID = '1578670735906570270';
 const PING_ROLE_ID = '1374495301741580469';
 const HIGH_RANK_ROLE_ID = '1561183666976202832';
 const TEAM_SIZE = 2;
-const TOTAL_PLAYERS = TEAM_SIZE * 2;
+const TOTAL_PLAYERS = 3;
 const QUEUE_TIMEOUT = 20 * 60 * 1000;
 const HIGH_RANK_WAIT = 60 * 1000;
 const SESSION_TIMEOUT = 30 * 60 * 1000;
@@ -47,7 +47,7 @@ function queueEmbed(session) {
   return new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle('Pickup Queue')
-    .setDescription('Click **Join Queue** and choose your position. Each position can only be selected by one player. Once all 4 positions are filled, the bot randomly splits everyone into a 2v2.')
+    .setDescription('Click **Join Queue** and choose your position. Each position can only be selected by one player. Once 3 players join, the bot randomly splits everyone into a 2v1.')
     .addFields(
       { name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: players },
       { name: 'Recent Activity', value: activity },
@@ -72,7 +72,7 @@ function teamsEmbed(teams) {
       { name: '🔵 Team 1', value: format(teams[0]), inline: true },
       { name: '🔴 Team 2', value: format(teams[1]), inline: true },
     )
-    .setFooter({ text: 'Random teams • 2v2 test • One 10-minute game' })
+    .setFooter({ text: 'Random teams • 2v1 test • One 10-minute game' })
     .setTimestamp();
 }
 
@@ -152,7 +152,7 @@ async function finishPickup(client, session, noHost = false) {
   const channel = await mainChannel(client);
   await channel.send({
     content: noHost
-      ? 'All 4 players voted **nohost**. This pickup has been cancelled. A new queue is open below.'
+      ? 'All 3 players voted **nohost**. This pickup has been cancelled. A new queue is open below.'
       : 'The 30-minute pickup session has ended. A new queue is open below.',
     allowedMentions: { parse: [] },
   });
@@ -217,7 +217,7 @@ async function createHostingThread(client, session) {
     .setColor(0xf1c40f)
     .setTitle('High Rank Hosting')
     .setDescription('A high rank has **1 minute** to claim hosting. Click **Host** if you can host the scrim and send the private server (PS) link. If nobody claims it within one minute, the players can decide who will host.')
-    .addFields({ name: 'Match format', value: '2v2 • One 10-minute game' })
+    .addFields({ name: 'Match format', value: '2v1 • One 10-minute game' })
     .setTimestamp();
   const hostButton = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('pickup_highrank_host:' + session._id).setLabel('Host').setStyle(ButtonStyle.Success),
@@ -250,7 +250,7 @@ async function enterHostVote(client, session) {
   }
   const players = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
   await thread.send({
-    content: players + '\nNo high rank is currently available to host this scrim. Discuss who can host and send the private server (PS) link.\n\nIf someone can host, send **host** in this thread. If nobody can host, send **nohost**. Each player can vote once. If all 4 players vote nohost, the pickup will be cancelled automatically.\n\nThis pickup thread will close automatically after 30 minutes.',
+    content: players + '\nNo high rank is currently available to host this scrim. Discuss who can host and send the private server (PS) link.\n\nIf someone can host, send **host** in this thread. If nobody can host, send **nohost**. Each player can vote once. If all 3 players vote nohost, the pickup will be cancelled automatically.\n\nThis pickup thread will close automatically after 30 minutes.',
     allowedMentions: { users: updated.entries.map(entry => entry.userId) },
   });
 }
