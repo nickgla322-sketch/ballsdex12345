@@ -114,6 +114,7 @@ function buildTeamsEmbed(teams) {
     const midfielders = team.entries.filter(entry => entry.position === 'Midfielder/Defender');
     const goalkeeper = team.entries.find(entry => entry.position === 'GK');
     return [
+      '',
       '**ATTACKERS**',
       attackers.map(entry => `<@${entry.userId}>`).join('\n') || '-',
       '',
@@ -130,6 +131,7 @@ function buildTeamsEmbed(teams) {
     .setTitle('Pickup Teams')
     .addFields(
       { name: '🔵 Team 1', value: formatTeam(teams[0]), inline: true },
+      { name: '\u200b', value: '\u200b', inline: true },
       { name: '🔴 Team 2', value: formatTeam(teams[1]), inline: true },
     )
     .setFooter({ text: 'Randomly assigned • 3 players total' })
