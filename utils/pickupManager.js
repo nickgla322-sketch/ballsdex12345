@@ -72,7 +72,7 @@ function teamsEmbed(teams) {
     { name: 'GOALKEEPERS', position: 'GK' },
   ].map(group => ({
     name: group.name,
-    value: allEntries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\\n') || '-',
+    value: allEntries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\n') || '-',
     inline: true,
   }));
   return new EmbedBuilder()
@@ -80,8 +80,8 @@ function teamsEmbed(teams) {
     .setTitle('Pickup Teams')
     .addFields(
       ...positionFields,
-      { name: '🔵 Team 1 (2 players)', value: teams[0].entries.map(entry => '<@' + entry.userId + '>').join('\\n'), inline: true },
-      { name: '🔴 Team 2 (1 player)', value: teams[1].entries.map(entry => '<@' + entry.userId + '>').join('\\n'), inline: true },
+      { name: '🔵 Team 1 (2 players)', value: teams[0].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
+      { name: '🔴 Team 2 (1 player)', value: teams[1].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
     )
     .setFooter({ text: 'Random teams • 2v1 test • One 10-minute game' })
     .setTimestamp();
@@ -204,11 +204,11 @@ async function activateHost(client, session, userId, sourceStatus) {
         { name: 'GOALKEEPERS', position: 'GK' },
       ].map(group => ({
         name: group.name,
-        value: updated.entries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\\n') || '-',
+        value: updated.entries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\n') || '-',
         inline: true,
       })),
-      { name: '🔵 Team 1 (2 players)', value: updated.teams[0].entries.map(entry => '<@' + entry.userId + '>').join('\\n'), inline: true },
-      { name: '🔴 Team 2 (1 player)', value: updated.teams[1].entries.map(entry => '<@' + entry.userId + '>').join('\\n'), inline: true },
+      { name: '🔵 Team 1 (2 players)', value: updated.teams[0].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
+      { name: '🔴 Team 2 (1 player)', value: updated.teams[1].entries.map(entry => '<@' + entry.userId + '>').join('\n'), inline: true },
       { name: 'Host', value: '<@' + userId + '>' },
       { name: 'Match', value: 'One 10-minute game' },
     ).setTimestamp()],
