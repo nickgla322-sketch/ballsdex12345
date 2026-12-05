@@ -11,6 +11,37 @@ module.exports = {
       return;
     }
 
+
+    // Pickup queue buttons
+    if (interaction.isButton() && ['pickup-join', 'pickup-leave'].includes(interaction.customId)) {
+      const command = client.commands.get('pickup');
+      if (!command?.handleButton) return;
+      try {
+        await command.handleButton(interaction, client);
+      } catch (error) {
+        console.error('Error handling pickup queue button:', error);
+        const reply = { content: 'Could not process that pickup queue action.', flags: require('discord.js').MessageFlags.Ephemeral };
+        if (interaction.deferred || interaction.replied) await interaction.followUp(reply).catch(() => {});
+        else await interaction.reply(reply).catch(() => {});
+      }
+      return;
+    }
+
+    // Pickup queue position selection
+    if (interaction.isStringSelectMenu() && interaction.customId.startsWith('pickup-position:')) {
+      const command = client.commands.get('pickup');
+      if (!command?.handleSelect) return;
+      try {
+        await command.handleSelect(interaction, client);
+      } catch (error) {
+        console.error('Error handling pickup position selection:', error);
+        const reply = { content: 'Could not add you to that pickup queue.', flags: require('discord.js').MessageFlags.Ephemeral };
+        if (interaction.deferred || interaction.replied) await interaction.followUp(reply).catch(() => {});
+        else await interaction.reply(reply).catch(() => {});
+      }
+      return;
+    }
+
     if (interaction.isButton() && (interaction.customId.startsWith('loan_accept:') || interaction.customId.startsWith('loan_decline:'))) {
       const { handleLoanButton } = require('../utils/loanManager');
       try {
