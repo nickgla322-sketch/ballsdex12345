@@ -1,4 +1,4 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, StringSelectMenuBuilder } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, MessageFlags, StringSelectMenuBuilder } = require('discord.js');
 const PickupQueue = require('../models/pickupQueue');
 
 const CHANNEL_ID = '1578670735906570270';
@@ -47,7 +47,7 @@ function queueEmbed(session) {
   return new EmbedBuilder()
     .setColor(0x5865f2)
     .setTitle('Pickup Queue')
-    .setDescription('Click **Join Queue** and choose your position. Each position can only be selected by one player. Once 3 players join, the bot randomly splits everyone into a 2v1.')
+    .setDescription('Click **Join Queue** and choose your position. Multiple players can choose the same position. Once 3 players join, the bot randomly splits everyone into a 2v1.')
     .addFields(
       { name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: players },
       { name: 'Recent Activity', value: activity },
@@ -64,13 +64,24 @@ function queueButtons(disabled = false) {
 }
 
 function teamsEmbed(teams) {
-  const format = team => team.entries.map(entry => '**' + entry.position + ':** <@' + entry.userId + '>').join('\n');
+  const allEntries = teams.flatMap(team => team.entries);
+  const positionFields = [
+    { name: 'ATTACKERS', position: 'Attacker' },
+    { name: 'MIDFIELDERS', position: 'Midfielder' },
+    { name: 'DEFENDERS', position: 'Defender' },
+    { name: 'GOALKEEPERS', position: 'GK' },
+  ].map(group => ({
+    name: group.name,
+    value: allEntries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\\n') || '-',
+    inline: true,
+  }));
   return new EmbedBuilder()
     .setColor(0x2ecc71)
     .setTitle('Pickup Teams')
     .addFields(
-      { name: '🔵 Team 1', value: format(teams[0]), inline: true },
-      { name: '🔴 Team 2', value: format(teams[1]), inline: true },
+      ...positionFields,
+      { name: '🔵 Team 1 (2 players)', value: teams[0].entries.map(entry => '<@' + entry.userId + '>').join('\\n'), inline: true },
+      { name: '🔴 Team 2 (1 player)', value: teams[1].entries.map(entry => '<@' + entry.userId + '>').join('\\n'), inline: true },
     )
     .setFooter({ text: 'Random teams • 2v1 test • One 10-minute game' })
     .setTimestamp();
@@ -186,8 +197,18 @@ async function activateHost(client, session, userId, sourceStatus) {
   const channel = await mainChannel(client);
   const statusMessage = await channel.send({
     embeds: [new EmbedBuilder().setColor(0x2ecc71).setTitle('Pickup Active').addFields(
-      { name: '🔵 Team 1', value: updated.teams[0].entries.map(entry => '**' + entry.position + ':** <@' + entry.userId + '>').join('\n'), inline: true },
-      { name: '🔴 Team 2', value: updated.teams[1].entries.map(entry => '**' + entry.position + ':** <@' + entry.userId + '>').join('\n'), inline: true },
+      ...[
+        { name: 'ATTACKERS', position: 'Attacker' },
+        { name: 'MIDFIELDERS', position: 'Midfielder' },
+        { name: 'DEFENDERS', position: 'Defender' },
+        { name: 'GOALKEEPERS', position: 'GK' },
+      ].map(group => ({
+        name: group.name,
+        value: updated.entries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\\n') || '-',
+        inline: true,
+      })),
+      { name: '🔵 Team 1 (2 players)', value: updated.teams[0].entries.map(entry => '<@' + entry.userId + '>').join('\\n'), inline: true },
+      { name: '🔴 Team 2 (1 player)', value: updated.teams[1].entries.map(entry => '<@' + entry.userId + '>').join('\\n'), inline: true },
       { name: 'Host', value: '<@' + userId + '>' },
       { name: 'Match', value: 'One 10-minute game' },
     ).setTimestamp()],
@@ -199,14 +220,23 @@ async function activateHost(client, session, userId, sourceStatus) {
 
 async function createHostingThread(client, session) {
   const channel = await mainChannel(client);
-  const queueMessage = await channel.messages.fetch(session.queueMessageId);
-  const thread = await queueMessage.startThread({
+  const thread = await channel.threads.create({
     name: 'Pickup Scrim',
     autoArchiveDuration: 60,
+    type: ChannelType.PrivateThread,
+    invitable: false,
     reason: 'Pickup queue filled',
   });
   await PickupQueue.updateOne({ _id: session._id, status: 'high_rank' }, { $set: { threadId: thread.id } });
-  await Promise.allSettled(session.entries.map(entry => thread.members.add(entry.userId)));
+  const guildMembers = await channel.guild.members.fetch();
+  const highRankMembers = guildMembers.filter(member => member.roles.cache.has(HIGH_RANK_ROLE_ID));
+  const allowedMemberIds = new Set([
+    ...session.entries.map(entry => entry.userId),
+    ...highRankMembers.map(member => member.id),
+  ]);
+  const addResults = await Promise.allSettled([...allowedMemberIds].map(userId => thread.members.add(userId)));
+  const failedAdds = addResults.filter(result => result.status === 'rejected');
+  if (failedAdds.length) console.warn('Pickup private thread could not add ' + failedAdds.length + ' eligible members. Check bot permissions and member access.');
   const players = session.entries.map(entry => '<@' + entry.userId + '>').join(' ');
   await thread.send({
     content: players + ' <@&' + HIGH_RANK_ROLE_ID + '> A pickup has filled! Check the teams and hosting request below.',
@@ -320,8 +350,7 @@ async function handleButton(interaction) {
     if (session.entries.some(entry => entry.userId === interaction.user.id)) {
       return interaction.reply({ content: 'You are already in the queue.', flags: MessageFlags.Ephemeral });
     }
-    const available = POSITIONS.filter(position => !session.entries.some(entry => entry.position === position));
-    if (!available.length) return interaction.reply({ content: 'All positions have been filled.', flags: MessageFlags.Ephemeral });
+    const available = POSITIONS;
     const menu = new StringSelectMenuBuilder()
       .setCustomId('pickup_position_select')
       .setPlaceholder('Choose your position')
@@ -377,15 +406,11 @@ async function handleSelect(interaction) {
   if (session.entries.some(entry => entry.userId === interaction.user.id)) {
     return interaction.update({ content: 'You are already in the queue.', components: [] });
   }
-  if (session.entries.some(entry => entry.position === position)) {
-    return interaction.update({ content: 'That position was just taken. Click Join Queue again to choose another available position.', components: [] });
-  }
   const updated = await PickupQueue.findOneAndUpdate(
     {
       _id: session._id,
       status: 'waiting',
       'entries.userId': { $ne: interaction.user.id },
-      'entries.position': { $ne: position },
       $expr: { $lt: [{ $size: '$entries' }, TOTAL_PLAYERS] },
     },
     {
