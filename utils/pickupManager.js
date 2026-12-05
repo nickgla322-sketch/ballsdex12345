@@ -451,7 +451,7 @@ async function enterHostVote(client, session) {
   }
   const players = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
   await thread.send({
-    content: players + '\nNo high rank is currently available to host this scrim. Discuss who can host and send the private server (PS) link.\n\nIf someone can host, send **host** in this thread. If nobody can host, send **nohost**. Each player can vote once. If all 3 players vote nohost, the pickup will be cancelled automatically.\n\nThis pickup thread will close automatically after 30 minutes.',
+    content: players + '\nNo high rank is currently available to host this scrim. Discuss who can host and send the private server (PS) link.\n\nIf someone can host, send **host** in this thread. If nobody can host, send **nohost**. Each player can vote once. If more than half of the players vote nohost, the pickup will be cancelled automatically.\n\nThis pickup thread will close automatically after 30 minutes.',
     allowedMentions: { users: updated.entries.map(entry => entry.userId) },
   });
 }
@@ -808,8 +808,12 @@ async function handleMessage(message) {
       { new: true },
     );
     if (!updated) return;
-    await message.reply({ content: 'No-host vote recorded (' + updated.noHostVotes.length + '/' + TOTAL_PLAYERS + ').', allowedMentions: { parse: [] } });
-    if (updated.noHostVotes.length >= TOTAL_PLAYERS) await finishPickup(message.client, updated, true);
+    const requiredVotes = Math.floor(updated.entries.length / 2) + 1;
+    await message.reply({
+      content: 'nohost ' + updated.noHostVotes.length + '/' + requiredVotes,
+      allowedMentions: { parse: [] },
+    });
+    if (updated.noHostVotes.length >= requiredVotes) await finishPickup(message.client, updated, true);
   }
 }
 
