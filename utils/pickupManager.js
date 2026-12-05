@@ -31,35 +31,33 @@ function makeTeams(entries) {
   ];
 }
 
-function positionFields(entries) {
-  return [
-    { name: 'ATTACKERS:', position: 'Attacker' },
-    { name: 'MIDFIELDERS:', position: 'Midfielder' },
-    { name: 'DEFENDERS:', position: 'Defender' },
-    { name: 'GOALKEEPERS:', position: 'GK' },
-  ].map(group => ({
-    name: group.name,
-    value: entries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\n') || '-',
-    inline: false,
-  }));
+function teamLineupText(team, teamLabel) {
+  const groups = [
+    { label: 'Attackers:', position: 'Attacker' },
+    { label: 'Midfielders:', position: 'Midfielder' },
+    { label: 'Defenders:', position: 'Defender' },
+    { label: 'Goalkeeper:', position: 'GK' },
+  ];
+  const lines = ['**' + teamLabel + '**', ''];
+  for (const group of groups) {
+    const players = team.entries
+      .filter(entry => entry.position === group.position)
+      .map(entry => '<@' + entry.userId + '>')
+      .join('\n') || '-';
+    lines.push(group.label, players, '');
+  }
+  return lines.join('\n').trim();
 }
 
-function teamPositionFields(team, teamLabel) {
-  return [
-    { name: teamLabel, value: team.entries.map(entry => '<@' + entry.userId + '>').join('\n') || '-', inline: false },
-    ...positionFields(team.entries),
-  ];
+function teamsLineupText(teams) {
+  return teams.map((team, index) => teamLineupText(team, 'TEAM ' + (index + 1))).join('\n\n━━━━━━━━━━━━━━━━━━━━\n\n');
 }
 
 function currentPickupEmbed(session) {
   return new EmbedBuilder()
     .setColor(0x2ecc71)
     .setTitle('PICKUP CURRENTLY IN PROGRESS')
-    .setDescription('The pickup is underway. Here are the randomized team lineups.')
-    .addFields(
-      ...teamPositionFields(session.teams[0], '🔵 TEAM 1 (2 PLAYERS)'),
-      ...teamPositionFields(session.teams[1], '🔴 TEAM 2 (1 PLAYER)'),
-    )
+    .setDescription('The pickup is underway. Here are the randomized team lineups.\n\n' + teamsLineupText(session.teams))
     .setFooter({ text: 'One 10-minute game • 2v1 test' })
     .setTimestamp();
 }
@@ -98,10 +96,7 @@ function teamsEmbed(teams) {
   return new EmbedBuilder()
     .setColor(0x2ecc71)
     .setTitle('Pickup Teams')
-    .addFields(
-      ...teamPositionFields(teams[0], '🔵 TEAM 1 (2 PLAYERS)'),
-      ...teamPositionFields(teams[1], '🔴 TEAM 2 (1 PLAYER)'),
-    )
+    .setDescription(teamsLineupText(teams))
     .setFooter({ text: 'Random teams • 2v1 test • One 10-minute game' })
     .setTimestamp();
 }
