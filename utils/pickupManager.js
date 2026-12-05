@@ -861,6 +861,7 @@ async function handleSelect(interaction) {
       status: 'waiting',
       'entries.userId': { $ne: interaction.user.id },
       [positionCountField(position)]: { $lt: PLAYERS_PER_POSITION },
+      $expr: { $lt: [{ $size: '$entries' }, TOTAL_PLAYERS] },
     },
     {
         $push: {
