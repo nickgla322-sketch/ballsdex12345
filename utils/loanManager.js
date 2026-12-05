@@ -16,6 +16,7 @@ const LOAN_OFFER_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const LOANS_CHANNEL_ID = '1576704752396411091';
 const TRANSACTIONS_CHANNEL_ID = '1374495742151884810';
 const activatingLoans = new Set();
+const completingGameweeks = new Set();
 
 function formatTeamEmoji(team) {
   const raw = String(team?.emoji || '').trim();
@@ -469,8 +470,20 @@ async function recoverInterruptedLoanActivations(client) {
         await PlayerLoan.updateOne({ _id: loan._id, status: 'activating' }, { $set: { status: 'pending' } });
         const retry = await PlayerLoan.findById(loan._id);
         const result = retry ? await activateLoan(retry, client) : { ok: false, message: 'Loan record disappeared during recovery.' };
-        if (!result.ok) console.error(`Could not resume interrupted loan ${loan._id}: ${result.message}`);
-        else recovered++;
+        if (!result.ok) {
+          console.error(`Could not resume interrupted loan ${loan._id}: ${result.message}`);
+          if (!(await areLoansEnabled(loan.guildId).catch(() => true))) {
+            const expired = await PlayerLoan.findOneAndUpdate(
+              { _id: loan._id, status: 'pending' },
+              { $set: { status: 'expired' } },
+              { new: true }
+            );
+            if (expired) {
+              await updateLoanPublicMessage(client, expired, 'LOAN OFFER EXPIRED', 'The loan window closed while the bot was restarting. No team roles were changed.');
+              await sendLoanStatusDMs(client, expired, 'This loan offer expired because the loan window closed while the bot was restarting. No team roles were changed.');
+            }
+          }
+        } else recovered++;
         continue;
       }
 
@@ -722,6 +735,11 @@ async function returnLoan(loan, guild) {
 }
 
 async function completeGameweek(guild, actorId) {
+  if (completingGameweeks.has(guild.id)) {
+    throw new Error('A gameweek completion is already being processed for this server.');
+  }
+  completingGameweeks.add(guild.id);
+  try {
   // Persist an in-progress marker so a restart resumes this same gameweek
   // rather than incrementing the counter twice.
   await GameweekState.findOneAndUpdate(
@@ -770,6 +788,9 @@ async function completeGameweek(guild, actorId) {
       { guildId: guild.id, currentGameweek, completionPending: true },
       { $set: { completionPending: false } }
     );
+  }
+  } finally {
+    completingGameweeks.delete(guild.id);
   }
 }
 
