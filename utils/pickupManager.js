@@ -194,6 +194,7 @@ async function createHostingThread(client, session) {
     content: players + ' <@&' + HIGH_RANK_ROLE_ID + '> A pickup has filled! Check the teams and hosting request below.',
     allowedMentions: { users: session.entries.map(entry => entry.userId), roles: [HIGH_RANK_ROLE_ID] },
   });
+  await thread.send({ embeds: [teamsEmbed(session.teams)], allowedMentions: { parse: [] } });
   const hostEmbed = new EmbedBuilder()
     .setColor(0xf1c40f)
     .setTitle('High Rank Hosting')
@@ -317,19 +318,6 @@ async function handleButton(interaction) {
     return interaction.reply({ content: 'You left the queue.', flags: MessageFlags.Ephemeral });
   }
 
-    const session = await PickupQueue.findOne({ key: 'main', status: 'waiting' });
-    if (!session || !session.entries.some(entry => entry.userId === interaction.user.id)) {
-      return interaction.reply({ content: 'You are not in the current queue.', flags: MessageFlags.Ephemeral });
-    }
-    const updated = await PickupQueue.findOneAndUpdate(
-      { _id: session._id, status: 'waiting', 'entries.userId': interaction.user.id },
-      { $pull: { entries: { userId: interaction.user.id } } },
-      { new: true },
-    );
-    if (updated) await updateQueuePost(interaction.client, updated);
-    return interaction.reply({ content: 'You left the queue.', flags: MessageFlags.Ephemeral });
-  }
-
   if (interaction.customId.startsWith('pickup_highrank_host:')) {
     const id = interaction.customId.split(':')[1];
     const session = await PickupQueue.findById(id);
@@ -342,7 +330,6 @@ async function handleButton(interaction) {
     return interaction.reply({ content: claimed ? 'You claimed hosting for this pickup.' : 'Someone already claimed hosting.', flags: MessageFlags.Ephemeral });
   }
 }
-
 
 async function handleSelect(interaction) {
   if (interaction.customId !== 'pickup_position_select') return;
