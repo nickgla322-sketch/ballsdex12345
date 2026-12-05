@@ -147,8 +147,8 @@ async function activateHost(client, session, userId, sourceStatus) {
   if (!thread || !thread.isTextBased()) return false;
   const playerMentions = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
   await thread.send({
-    content: playerMentions + '\n<@&' + PING_ROLE_ID + '> **<@' + userId + '> has claimed hosting!** They will provide the private server (PS) link. The match is one 10-minute game.',
-    allowedMentions: { users: [...updated.entries.map(entry => entry.userId), userId], roles: [PING_ROLE_ID] },
+    content: playerMentions + '\n**<@' + userId + '> has claimed hosting!** They will provide the private server (PS) link. The match is one 10-minute game.',
+    allowedMentions: { users: [...updated.entries.map(entry => entry.userId), userId] },
   });
   const channel = await mainChannel(client);
   const statusMessage = await channel.send({
