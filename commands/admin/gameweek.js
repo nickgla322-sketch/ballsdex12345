@@ -53,9 +53,9 @@ module.exports = {
     const subcommand = interaction.options.getSubcommand();
 
     if (group === 'loans' && subcommand === 'enable') {
-      const state = await setLoansEnabled(interaction.guild.id, true, interaction.user.id);
+      await setLoansEnabled(interaction.guild.id, true, interaction.user.id);
       return interaction.reply({
-        content: `Loans are now **ENABLED** for gameweek ${state.currentGameweek + 1}. Chairmen can use /loan, and both required approvals can be submitted.`,
+        content: 'Loans are now **ENABLED**. Chairmen can use /loan, and both required approvals can be submitted.',
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -86,7 +86,7 @@ module.exports = {
       if (subcommand === 'complete') {
         const result = await completeGameweek(interaction.guild, interaction.user.id);
         const lines = [
-          `**Gameweek ${result.currentGameweek} marked as complete.**`,
+          '**The current gameweek has been marked as complete.**',
           `Players returned to their original teams: **${result.returned.length}**`,
           '',
           '**Loan progress this gameweek:**',
