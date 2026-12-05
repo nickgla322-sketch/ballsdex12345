@@ -31,6 +31,19 @@ function makeTeams(entries) {
   ];
 }
 
+function positionFields(entries) {
+  return [
+    { name: 'ATTACKERS:', position: 'Attacker' },
+    { name: 'MIDFIELDERS:', position: 'Midfielder' },
+    { name: 'DEFENDERS:', position: 'Defender' },
+    { name: 'GOALKEEPERS:', position: 'GK' },
+  ].map(group => ({
+    name: group.name,
+    value: entries.filter(entry => entry.position === group.position).map(entry => '<@' + entry.userId + '>').join('\n') || '-',
+    inline: false,
+  }));
+}
+
 function teamLineupText(team, teamLabel) {
   const groups = [
     { label: 'Attackers:', position: 'Attacker' },
