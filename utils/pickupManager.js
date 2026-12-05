@@ -9,7 +9,7 @@ const TEAM_SIZE = 2;
 const TOTAL_PLAYERS = 3;
 const QUEUE_TIMEOUT = 20 * 60 * 1000;
 const HIGH_RANK_WAIT = 60 * 1000;
-const HOST_LINK_WAIT = 3 * 60 * 1000;
+const HOST_LINK_WAIT = 60 * 1000;
 const SESSION_TIMEOUT = 30 * 60 * 1000;
 const POSITIONS = ['Attacker', 'Midfielder', 'Defender', 'GK'];
 
@@ -494,7 +494,7 @@ async function tick(client) {
           : null;
         const prompt = announcement
           ? await announcement.reply({
-            content: 'No private server link was provided within 3 minutes. Reply to **this message** with **nohost** and another host will be selected.',
+            content: 'If <@' + session.hostUserId + '> does not send the link in 1 minute, respond to this message with **nohost**.',
             allowedMentions: { parse: [] },
           })
           : await thread.send({
