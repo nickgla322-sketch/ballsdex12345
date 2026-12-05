@@ -92,7 +92,7 @@ function buildQueueEmbed(queue) {
 
   const embed = new EmbedBuilder()
     .setColor(queue.status === 'completed' ? 0x2ecc71 : 0x5865f2)
-    .setTitle('Pickups Queue:')
+    .setTitle(queue.status === 'timed_out' ? 'TIMED OUT' : 'Pickups Queue:')
     .addFields(
       { name: 'Attackers:', value: list('Attacker'), inline: false },
       { name: 'Midfielders/Defenders:', value: list('Midfielder/Defender'), inline: false },
@@ -101,7 +101,9 @@ function buildQueueEmbed(queue) {
     .setFooter({
       text: queue.status === 'completed'
         ? 'Teams generated • Queue closed'
-        : `Players: ${queue.entries.length}/${QUEUE_SIZE} • Goalkeepers: ${queue.entries.filter(entry => entry.position === 'GK').length}/2`,
+        : queue.status === 'timed_out'
+          ? 'Not enough players joined within 20 minutes.'
+          : `Players: ${queue.entries.length}/${QUEUE_SIZE} • 1 GK • 1 Midfielder • 1 Defender`,
     })
     .setTimestamp();
 
@@ -194,14 +196,65 @@ async function completeQueueIfFull(interaction, queue) {
       throw new Error('Pickup queue channel is unavailable.');
     }
 
-    await channel.send({
+    const queueMessage = await channel.messages.fetch(completed.messageId);
+    const thread = await queueMessage.startThread({
+      name: 'Pickup Teams',
+      autoArchiveDuration: 60,
+      reason: 'Pickup queue filled',
+    });
+    await thread.send({
       embeds: [buildTeamsEmbed(completed.teams)],
       allowedMentions: { parse: [] },
+    });
+    await thread.send({
+      content: completed.entries.map(entry => `<@${entry.userId}>`).join(' ') +
+        '\n\nThe private server link will be sent shortly. The teams are above this message. In-game, join your team and the position you picked. The teams were sorted randomly.',
+      allowedMentions: { users: completed.entries.map(entry => entry.userId) },
     });
     return completed;
   }
 
   return PickupQueue.findById(queue._id);
+}
+
+
+const PICKUP_TIMEOUT_MS = 20 * 60 * 1000;
+let expiryCheckRunning = false;
+
+async function expirePickupQueues(client) {
+  if (expiryCheckRunning) return;
+  expiryCheckRunning = true;
+  try {
+    const expired = await PickupQueue.find({
+      status: 'open',
+      createdAt: { $lte: new Date(Date.now() - PICKUP_TIMEOUT_MS) },
+    });
+    for (const queue of expired) {
+      const updated = await PickupQueue.findOneAndUpdate(
+        { _id: queue._id, status: 'open' },
+        { $set: { status: 'timed_out' } },
+        { new: true },
+      );
+      if (!updated) continue;
+      try {
+        const channel = await client.channels.fetch(updated.channelId);
+        const message = await channel?.messages?.fetch(updated.messageId);
+        if (message) {
+          await message.edit({
+            embeds: [new EmbedBuilder().setColor(0xed4245).setTitle('TIMED OUT').setDescription('Not enough players joined within 20 minutes.')],
+            components: [buildButtons(true)],
+            allowedMentions: { parse: [] },
+          });
+        }
+      } catch (error) {
+        console.error('Could not mark expired pickup queue:', error);
+      }
+    }
+  } catch (error) {
+    console.error('Error checking pickup queue timeouts:', error);
+  } finally {
+    expiryCheckRunning = false;
+  }
 }
 
 async function handlePickupButton(interaction) {
@@ -380,13 +433,19 @@ async function handlePickupSelect(interaction) {
   await refreshQueue(interaction, finalQueue);
   return interaction.update({
     content: finalQueue.status === 'completed'
-      ? 'You joined the queue! All 3 players are in - teams have been randomly generated.'
+      ? 'You joined the queue! All 3 players are in - the team thread has been created.'
       : `You joined the **${POSITION_LABELS[position]}** queue!`,
     components: [],
   });
 }
 
 module.exports = {
+  startExpiryWatcher(client) {
+    if (this.expiryWatcher) return;
+    this.expiryWatcher = setInterval(() => expirePickupQueues(client), 15 * 1000);
+    this.expiryWatcher.unref?.();
+    expirePickupQueues(client);
+  },
   data: new SlashCommandBuilder()
     .setName('pickup')
     .setDescription('Create a randomized pickup queue'),
