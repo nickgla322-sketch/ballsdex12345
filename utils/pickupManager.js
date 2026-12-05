@@ -354,6 +354,7 @@ async function finishPickup(client, session, noHost = false, customNotice = null
     { $set: {
       status: 'waiting', entries: [], activityLogs: [], lastActivityAt: new Date(), teams: [], threadId: null, threadCreatedAt: null,
       highRankDeadlineAt: null, activeStatusMessageId: null, hostingMessageId: null, hostUserId: null,
+      hostIsHighRank: false,
       failedHostUserIds: [],
       hostLinkDeadlineAt: null,
       hostAnnouncementMessageId: null,
@@ -524,7 +525,7 @@ async function enterHostVote(client, session) {
   }
   const players = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
   await thread.send({
-    content: players + '\nNo high rank is currently available to host this scrim. Discuss who can host and send the private server (PS) link.\n\nIf someone can host, send **host** in this thread. If nobody can host, send **nohost**. Each player can vote once. If more than half of the players vote nohost, the pickup will be cancelled automatically.\n\nThis pickup thread will close automatically after 30 minutes.',
+    content: players + '\nNo high rank is currently available to host this scrim. Discuss who can host and send the private server (PS) link.\n\nIf someone can host, send **host** in this thread. If nobody can host, send **nohost**. Each player can vote once. If more than half of the players vote nohost, the pickup will be cancelled automatically.\n\nThis pickup channel will close automatically after 30 minutes.',
     allowedMentions: { users: updated.entries.map(entry => entry.userId) },
   });
 }
@@ -890,7 +891,20 @@ async function handleMessage(message) {
         { $set: { hostLinkReceivedAt: new Date() } },
       );
       if (saved.modifiedCount) {
-        await message.reply({ content: 'Private server link received. The players will confirm it when the one-minute check appears.', allowedMentions: { parse: [] } });
+        if (session.hostIsHighRank) {
+          const players = session.entries.map(entry => '<@' + entry.userId + '>').join(' ');
+          const readyPrompt = await message.channel.send({
+            content: players + '\nJoin the private server link that the high rank sent. Once the game starts, reply **gamestarted**. If the game never starts, reply **gameneverstarted**.',
+            allowedMentions: { users: session.entries.map(entry => entry.userId) },
+          });
+          await PickupQueue.updateOne(
+            { _id: session._id, status: 'active', hostUserId: message.author.id, hostReadyAt: null },
+            { $set: { hostReadyMessageId: readyPrompt.id, hostReadyAt: new Date() } },
+          );
+          await message.reply({ content: 'Private server link received. The players can join now.', allowedMentions: { parse: [] } });
+        } else {
+          await message.reply({ content: 'Private server link received. The players will confirm it when the one-minute check appears.', allowedMentions: { parse: [] } });
+        }
       }
       return;
     }
@@ -991,7 +1005,7 @@ async function handleMessage(message) {
           );
           if (scheduled) {
             await message.channel.send({
-              content: 'More than half of the players confirmed the game started. This thread will close in 25 minutes.',
+              content: 'More than half of the players confirmed the game started. This channel will close in 25 minutes.',
               allowedMentions: { parse: [] },
             });
           }
@@ -1146,6 +1160,7 @@ async function handleThreadDelete(thread, client) {
         activeStatusMessageId: null,
         hostingMessageId: null,
         hostUserId: null,
+        hostIsHighRank: false,
         failedHostUserIds: [],
         hostLinkDeadlineAt: null,
         hostAnnouncementMessageId: null,
@@ -1155,9 +1170,9 @@ async function handleThreadDelete(thread, client) {
         hostYesVotes: [],
         hostReadyMessageId: null,
         hostReadyAt: null,
-      gameNeverStartedVotes: [],
-      gameDecisionReminderAt: null,
-      gameDecisionReminderMessageId: null,
+        gameNeverStartedVotes: [],
+        gameDecisionReminderAt: null,
+        gameDecisionReminderMessageId: null,
         gameStartedVotes: [],
         threadCloseAt: null,
         hostLinkReceivedAt: null,
