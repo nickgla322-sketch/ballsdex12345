@@ -418,7 +418,7 @@ async function activateLoan(loan, client) {
     await notifyLoanParties(
       client,
       claimed,
-      `Loan request for <@${claimed.playerId}> is **ACTIVE**. The player is now registered to **${claimed.destinationTeamName}** for ${claimed.durationWeeks} gameweek(s). The loan began during gameweek ${claimed.startedGameweek}; it will return after ${claimed.durationWeeks} gameweek completion(s).`,
+      `Loan request for <@${claimed.playerId}> is **ACTIVE**. The player is now registered to **${claimed.destinationTeamName}** for ${claimed.durationWeeks} gameweek(s). The loan will return after ${claimed.durationWeeks} gameweek completion(s).`,
       true
     );
 
