@@ -94,7 +94,13 @@ async function updateQueuePost(client, session, disabled = false) {
   const channel = await mainChannel(client);
   const message = session.queueMessageId ? await channel.messages.fetch(session.queueMessageId).catch(() => null) : null;
   if (!message) return postQueue(client, session);
-  await message.edit({ embeds: [queueEmbed(session)], components: [queueButtons(disabled)], allowedMentions: { parse: [] } });
+  const latestEvent = (session.activityLogs || []).slice(-1)[0];
+  await message.edit({
+    content: latestEvent ? '<@' + latestEvent.userId + '>' : null,
+    embeds: [queueEmbed(session)],
+    components: [queueButtons(disabled)],
+    allowedMentions: { users: latestEvent ? [latestEvent.userId] : [] },
+  });
 }
 
 async function getSession(client) {
