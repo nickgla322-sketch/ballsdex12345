@@ -15,6 +15,10 @@ const HIGH_RANK_HOST_LINK_WAIT = 25 * 60 * 1000;
 const SESSION_TIMEOUT = 30 * 60 * 1000;
 const POSITIONS = ['Attacker', 'Midfielder', 'Defender', 'GK'];
 
+function positionCountField(position) {
+  return 'positionCounts.' + position;
+}
+
 let watcher;
 let checking = false;
 const INSTANCE_ID = randomUUID();
@@ -367,7 +371,7 @@ async function finishPickup(client, session, noHost = false, customNotice = null
   const reset = await PickupQueue.findOneAndUpdate(
     { _id: session._id, status: { $in: ['high_rank', 'host_vote', 'active'] } },
     { $set: {
-      status: 'waiting', entries: [], activityLogs: [], lastActivityAt: new Date(), teams: [], threadId: null, threadCreatedAt: null,
+      status: 'waiting', entries: [], positionCounts: { Attacker: 0, Midfielder: 0, Defender: 0, GK: 0 }, activityLogs: [], lastActivityAt: new Date(), teams: [], threadId: null, threadCreatedAt: null,
       highRankDeadlineAt: null, activeStatusMessageId: null, hostingMessageId: null, hostUserId: null,
       twoPlayerPingSent: false,
       hostIsHighRank: false,
@@ -599,7 +603,7 @@ async function tick(client) {
         const cutoff = new Date(Date.now() - QUEUE_TIMEOUT);
         const fresh = await PickupQueue.findOneAndUpdate(
           { _id: session._id, status: 'waiting', lastActivityAt: { $lte: cutoff } },
-          { $set: { entries: [], activityLogs: [], lastActivityAt: new Date(), queueMessageId: null, twoPlayerPingSent: false } },
+          { $set: { entries: [], positionCounts: { Attacker: 0, Midfielder: 0, Defender: 0, GK: 0 }, activityLogs: [], lastActivityAt: new Date(), queueMessageId: null, twoPlayerPingSent: false } },
           { new: true },
         );
         if (fresh) await postQueue(client, fresh);
@@ -704,6 +708,7 @@ async function initialize(client) {
         channelId: channel.id,
         status: 'waiting',
         entries: [],
+        positionCounts: { Attacker: 0, Midfielder: 0, Defender: 0, GK: 0 },
         activityLogs: [],
         teams: [],
         lastActivityAt: new Date(),
@@ -731,6 +736,7 @@ async function initialize(client) {
         $set: {
           status: 'waiting',
           entries: [],
+          positionCounts: { Attacker: 0, Midfielder: 0, Defender: 0, GK: 0 },
           activityLogs: [],
           lastActivityAt: new Date(),
           teams: [],
@@ -808,12 +814,14 @@ async function handleButton(interaction) {
     if (!session || !session.entries.some(entry => entry.userId === interaction.user.id)) {
       return interaction.reply({ content: 'You are not in the current queue.', flags: MessageFlags.Ephemeral });
     }
+    const leavingEntry = session.entries.find(entry => entry.userId === interaction.user.id);
     const updated = await PickupQueue.findOneAndUpdate(
       { _id: session._id, status: 'waiting', 'entries.userId': interaction.user.id },
       {
         $pull: { entries: { userId: interaction.user.id } },
         $push: { activityLogs: { $each: [{ userId: interaction.user.id, action: 'left', position: session.entries.find(entry => entry.userId === interaction.user.id).position, timestamp: new Date() }], $slice: -3 } },
         $set: { lastActivityAt: new Date() },
+        $inc: { [positionCountField(leavingEntry.position)]: -1 },
       },
       { new: true },
     );
@@ -852,21 +860,7 @@ async function handleSelect(interaction) {
       _id: session._id,
       status: 'waiting',
       'entries.userId': { $ne: interaction.user.id },
-      $expr: {
-        $and: [
-          { $lt: [{ $size: '$entries' }, TOTAL_PLAYERS] },
-          {
-            $lt: [
-              { $size: { $filter: {
-                input: '$entries',
-                as: 'entry',
-                cond: { $eq: ['$entry.position', position] },
-              } } },
-              PLAYERS_PER_POSITION,
-            ],
-          },
-        ],
-      },
+      [positionCountField(position)]: { $lt: PLAYERS_PER_POSITION },
     },
     {
         $push: {
@@ -874,6 +868,7 @@ async function handleSelect(interaction) {
           activityLogs: { $each: [{ userId: interaction.user.id, action: 'joined', position, timestamp: new Date() }], $slice: -3 },
         },
         $set: { lastActivityAt: new Date() },
+        $inc: { [positionCountField(position)]: 1 },
       },
     { new: true },
   );
