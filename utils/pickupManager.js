@@ -1269,6 +1269,7 @@ async function handleChannelDelete(thread, client) {
       $set: {
         status: 'waiting',
         entries: [],
+        positionCounts: { Attacker: 0, Midfielder: 0, Defender: 0, GK: 0 },
         activityLogs: [],
         lastActivityAt: new Date(),
         teams: [],
