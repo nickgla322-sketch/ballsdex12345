@@ -1,4 +1,4 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, MessageFlags, StringSelectMenuBuilder } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, MessageFlags, PermissionFlagsBits, StringSelectMenuBuilder } = require('discord.js');
 const PickupQueue = require('../models/pickupQueue');
 const { randomUUID } = require('crypto');
 
@@ -10,6 +10,7 @@ const TOTAL_PLAYERS = 3;
 const QUEUE_TIMEOUT = 20 * 60 * 1000;
 const HIGH_RANK_WAIT = 60 * 1000;
 const HOST_LINK_WAIT = 60 * 1000;
+const HIGH_RANK_HOST_LINK_WAIT = 30 * 60 * 1000;
 const SESSION_TIMEOUT = 30 * 60 * 1000;
 const POSITIONS = ['Attacker', 'Midfielder', 'Defender', 'GK'];
 
@@ -393,7 +394,8 @@ async function activateHost(client, session, userId, sourceStatus) {
     { $set: {
       status: 'active',
       hostUserId: userId,
-      hostLinkDeadlineAt: new Date(Date.now() + HOST_LINK_WAIT),
+      hostLinkDeadlineAt: new Date(Date.now() + (sourceStatus === 'high_rank' ? HIGH_RANK_HOST_LINK_WAIT : HOST_LINK_WAIT)),
+      hostIsHighRank: sourceStatus === 'high_rank',
       hostAnnouncementMessageId: null,
       hostTimeoutMessageId: null,
       hostReminderSentAt: null,
@@ -413,7 +415,9 @@ async function activateHost(client, session, userId, sourceStatus) {
   const thread = await client.channels.fetch(updated.threadId).catch(() => null);
   if (!thread || !thread.isTextBased()) return false;
 
-  const announcement = '<@' + userId + '> has been elected to host the match. Please send the private server link within **1 minute**.';
+  const announcement = sourceStatus === 'high_rank'
+    ? 'A high rank has been selected, <@' + userId + '> for this pickup. They should send the PS soon. They have **30 minutes** to provide the private server link.'
+    : '<@' + userId + '> has been elected to host the match. Please send the private server link within **1 minute**.';
   if (updated.hostingMessageId) {
     const prompt = await thread.messages.fetch(updated.hostingMessageId).catch(() => null);
     if (prompt) {
@@ -430,7 +434,7 @@ async function activateHost(client, session, userId, sourceStatus) {
     content: announcement,
     allowedMentions: { users: [userId] },
   });
-  const timeoutPrompt = await announcementMessage.reply({
+  const timeoutPrompt = sourceStatus === 'high_rank' ? null : await announcementMessage.reply({
     content: 'If <@' + userId + '> does not send the private server (PS) link within **1 minute**, respond to this message with **nohost**. Another host will then be selected.',
     allowedMentions: { parse: [] },
   });
@@ -438,7 +442,7 @@ async function activateHost(client, session, userId, sourceStatus) {
     { _id: updated._id, status: 'active', hostUserId: userId },
     { $set: {
       hostAnnouncementMessageId: announcementMessage.id,
-      hostTimeoutMessageId: timeoutPrompt.id,
+      hostTimeoutMessageId: timeoutPrompt?.id || null,
     } },
   );
 
@@ -458,31 +462,38 @@ async function activateHost(client, session, userId, sourceStatus) {
   return true;
 }
 
-async function createHostingThread(client, session) {
+async function createHostingChannel(client, session) {
   const channel = await mainChannel(client);
-  const thread = await channel.threads.create({
-    name: 'Pickup Scrim',
-    autoArchiveDuration: 60,
-    type: ChannelType.PrivateThread,
-    invitable: false,
-    reason: 'Pickup queue filled',
+  const participantIds = [...new Set(session.entries.map(entry => entry.userId))];
+  const permissionOverwrites = [
+    { id: channel.guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+    {
+      id: client.user.id,
+      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageChannels, PermissionFlagsBits.ManageMessages],
+    },
+    {
+      id: HIGH_RANK_ROLE_ID,
+      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
+    },
+    ...participantIds.map(userId => ({
+      id: userId,
+      allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
+    })),
+  ];
+  const scrimChannel = await channel.guild.channels.create({
+    name: 'pickup-scrim',
+    type: ChannelType.GuildText,
+    ...(channel.parentId ? { parent: channel.parentId } : {}),
+    permissionOverwrites,
+    reason: 'Private pickup scrim channel',
   });
-  await PickupQueue.updateOne({ _id: session._id, status: 'high_rank' }, { $set: { threadId: thread.id } });
-  const guildMembers = await channel.guild.members.fetch();
-  const highRankMembers = guildMembers.filter(member => member.roles.cache.has(HIGH_RANK_ROLE_ID));
-  const allowedMemberIds = new Set([
-    ...session.entries.map(entry => entry.userId),
-    ...highRankMembers.map(member => member.id),
-  ]);
-  const addResults = await Promise.allSettled([...allowedMemberIds].map(userId => thread.members.add(userId)));
-  const failedAdds = addResults.filter(result => result.status === 'rejected');
-  if (failedAdds.length) console.warn('Pickup private thread could not add ' + failedAdds.length + ' eligible members. Check bot permissions and member access.');
+  await PickupQueue.updateOne({ _id: session._id, status: 'high_rank' }, { $set: { threadId: scrimChannel.id } });
   const players = session.entries.map(entry => '<@' + entry.userId + '>').join(' ');
-  await thread.send({
+  await scrimChannel.send({
     content: players + ' A pickup has filled! Check the teams and hosting request below.',
     allowedMentions: { users: session.entries.map(entry => entry.userId) },
   });
-  await thread.send({ embeds: [teamsEmbed(session.teams)], allowedMentions: { parse: [] } });
+  await scrimChannel.send({ embeds: [teamsEmbed(session.teams)], allowedMentions: { parse: [] } });
   const hostEmbed = new EmbedBuilder()
     .setColor(0xf1c40f)
     .setTitle('High Rank Hosting')
@@ -492,7 +503,7 @@ async function createHostingThread(client, session) {
   const hostButton = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('pickup_highrank_host:' + session._id).setLabel('Host').setStyle(ButtonStyle.Success),
   );
-  const hostPrompt = await thread.send({
+  const hostPrompt = await scrimChannel.send({
     content: '<@&' + HIGH_RANK_ROLE_ID + '> A high-rank host is needed for this pickup.',
     embeds: [hostEmbed],
     components: [hostButton],
@@ -571,7 +582,11 @@ async function tick(client) {
       await enterHostVote(client, session);
       return;
     }
-    if (session.status === 'active' && session.hostLinkDeadlineAt &&
+    if (session.status === 'active' && session.hostIsHighRank && session.hostLinkDeadlineAt && Date.now() >= new Date(session.hostLinkDeadlineAt).getTime() && !session.hostLinkReceivedAt) {
+      await finishPickup(client, session, false, 'The selected high-rank host did not provide the PS link within 30 minutes. This pickup has been cancelled and a new queue is open below.');
+      return;
+    }
+    if (session.status === 'active' && !session.hostIsHighRank && session.hostLinkDeadlineAt &&
         Date.now() >= new Date(session.hostLinkDeadlineAt).getTime() && !session.hostReminderSentAt) {
       const claimedReminder = await PickupQueue.findOneAndUpdate(
         { _id: session._id, status: 'active', hostUserId: session.hostUserId, hostLinkDeadlineAt: session.hostLinkDeadlineAt, hostReminderSentAt: null },
@@ -844,7 +859,7 @@ async function handleSelect(interaction) {
         });
         await PickupQueue.updateOne({ _id: prepared._id }, { $set: { activeStatusMessageId: queueMessage.id } });
       }
-      await createHostingThread(interaction.client, prepared);
+      await createHostingChannel(interaction.client, prepared);
     }
   } else {
     await updateQueuePost(interaction.client, updated);
@@ -873,7 +888,7 @@ async function handleSelect(interaction) {
 }
 
 async function handleMessage(message) {
-  if (!message.guild || message.author.bot || !message.channel.isThread()) return;
+  if (!message.guild || message.author.bot) return;
   const session = await PickupQueue.findOne({
     key: 'main',
     threadId: message.channel.id,
@@ -911,6 +926,7 @@ async function handleMessage(message) {
 
     if (session.entries.some(entry => entry.userId === message.author.id)) {
       if (response === 'yeshost') {
+        if (session.hostIsHighRank) return;
         if (!session.hostReminderMessageId || message.reference?.messageId !== session.hostReminderMessageId) {
           await message.reply({ content: 'Please reply directly to the host PS check message with **yeshost**.', allowedMentions: { parse: [] } });
           return;
@@ -1015,6 +1031,7 @@ async function handleMessage(message) {
     }
 
     if (response === 'nohost' && session.entries.some(entry => entry.userId === message.author.id)) {
+      if (session.hostIsHighRank) return;
       if (session.hostLinkReceivedAt) {
         await message.reply({ content: 'The host has sent the private server link. Reply **yeshost** to the PS check message instead.', allowedMentions: { parse: [] } });
         return;
@@ -1130,7 +1147,7 @@ async function handleMessage(message) {
 }
 
 
-async function handleThreadDelete(thread, client) {
+async function handleChannelDelete(thread, client) {
   if (!thread?.id) return;
   const session = await PickupQueue.findOne({
     key: 'main',
@@ -1213,7 +1230,7 @@ async function handleThreadDelete(thread, client) {
   }
 
   await postQueue(client, reset);
-  console.log('[Pickup] Scrim thread ' + thread.id + ' was deleted; old pickup posts were cleared and a fresh queue was posted.');
+  console.log('[Pickup] Private scrim channel ' + thread.id + ' was deleted; old pickup posts were cleared and a fresh queue was posted.');
 }
 
-module.exports = { initialize, handleButton, handleSelect, handleMessage, handleThreadDelete };
+module.exports = { initialize, handleButton, handleSelect, handleMessage, handleThreadDelete: handleChannelDelete, handleChannelDelete };
