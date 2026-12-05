@@ -536,7 +536,7 @@ async function enterHostVote(client, session) {
   }
   const players = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
   await thread.send({
-    content: players + '\nNo high rank is currently available to host this scrim. Discuss who can host and send the private server (PS) link.\n\nIf someone can host, send **host** in this thread. If nobody can host, send **nohost**. Each player can vote once. If more than half of the players vote nohost, the pickup will be cancelled automatically.\n\nThis pickup channel will close automatically after 30 minutes.',
+    content: players + '\nNo high rank is currently available to host this scrim. Discuss who can host and send the private server (PS) link.\n\nIf someone can host, send **host** in this channel. If nobody can host, send **nohost**. Each player can vote once. If more than half of the players vote nohost, the pickup will be cancelled automatically.\n\nThis pickup channel will close automatically after 30 minutes.',
     allowedMentions: { users: updated.entries.map(entry => entry.userId) },
   });
 }
@@ -683,12 +683,12 @@ async function initialize(client) {
     }
 
     // Every process restart starts a completely fresh pickup cycle. This also
-    // recovers from a scrim thread that was manually deleted while the bot was offline.
+    // recovers from a private scrim channel that was manually deleted while the bot was offline.
     if (session.threadId) {
       const oldThread = await client.channels.fetch(session.threadId).catch(() => null);
       if (oldThread && typeof oldThread.delete === 'function') {
-        await oldThread.delete('Resetting pickup session after bot restart').catch(error => {
-          console.warn('[Pickup] Could not delete previous scrim thread:', error.message);
+        await oldThread.delete('Resetting pickup channel after bot restart').catch(error => {
+          console.warn('[Pickup] Could not delete previous scrim channel:', error.message);
         });
       }
     }
@@ -712,6 +712,7 @@ async function initialize(client) {
           activeStatusMessageId: null,
           hostingMessageId: null,
           hostUserId: null,
+          hostIsHighRank: false,
           failedHostUserIds: [],
           hostLinkDeadlineAt: null,
           hostAnnouncementMessageId: null,
@@ -1112,7 +1113,7 @@ async function handleMessage(message) {
       }
       await message.reply({
         content: '<@' + failedHostId + '> has been marked as unavailable (' +
-          updated.failedHostUserIds.length + '/3 failed hosts). A new host is needed. Another eligible player can send **host** here.',
+          updated.failedHostUserIds.length + '/3 failed hosts). A new host is needed. Another eligible player can send **host** in this channel.',
         allowedMentions: { users: [failedHostId] },
       });
       return;
