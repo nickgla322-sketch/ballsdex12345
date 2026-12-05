@@ -12,6 +12,22 @@ module.exports = {
     }
 
 
+    // Automatic pickup position selection
+    if (interaction.isStringSelectMenu() && interaction.customId === 'pickup_position_select') {
+      try {
+        await require('../utils/pickupManager').handleSelect(interaction);
+      } catch (error) {
+        console.error('Error handling pickup position selection:', error);
+        const reply = {
+          content: 'Could not save your pickup position. Please try again.',
+          flags: require('discord.js').MessageFlags.Ephemeral,
+        };
+        if (interaction.deferred || interaction.replied) await interaction.followUp(reply).catch(() => {});
+        else await interaction.reply(reply).catch(() => {});
+      }
+      return;
+    }
+
     // Automatic pickup queue and hosting buttons
     if (
       interaction.isButton() &&
