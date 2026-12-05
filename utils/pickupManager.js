@@ -111,8 +111,35 @@ async function mainChannel(client) {
 
 async function postQueue(client, session) {
   const channel = await mainChannel(client);
-  const message = await channel.send({ embeds: [queueEmbed(session)], components: [queueButtons()], allowedMentions: { parse: [] } });
-  await PickupQueue.updateOne({ _id: session._id }, { $set: { queueMessageId: message.id, channelId: channel.id, guildId: channel.guildId, lastActivityAt: session.lastActivityAt || new Date() } });
+  console.log('[Pickup] Sending a fresh queue embed to #' + channel.name + ' (' + channel.id + ').');
+
+  let message;
+  try {
+    message = await channel.send({
+      embeds: [queueEmbed(session)],
+      components: [queueButtons()],
+      allowedMentions: { parse: [] },
+    });
+  } catch (firstError) {
+    console.error('[Pickup] First attempt to send the queue embed failed:', firstError);
+    // Retry once in case Discord temporarily rejects the initial send during startup.
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    message = await channel.send({
+      embeds: [queueEmbed(session)],
+      components: [queueButtons()],
+      allowedMentions: { parse: [] },
+    });
+  }
+
+  await PickupQueue.updateOne(
+    { _id: session._id },
+    { $set: { queueMessageId: message.id, channelId: channel.id, guildId: channel.guildId, lastActivityAt: session.lastActivityAt || new Date() } },
+  ).catch(error => {
+    console.error('[Pickup] Queue embed was sent, but saving its message ID failed:', error);
+  });
+
+  console.log('[Pickup] Fresh queue embed sent successfully. Message ID: ' + message.id);
+  return message;
 }
 
 async function updateQueuePost(client, session, disabled = false) {
@@ -419,8 +446,8 @@ async function initialize(client) {
     throw new Error('Could not initialize the pickup queue session.');
   }
 
-  // Post directly instead of relying on recovery logic to notice the missing
-  // message. This guarantees a fresh queue embed is sent after cleanup.
+  // Send the new queue only after cleanup has finished. Do not rely on
+  // getSession/recovery logic for the initial startup message.
   await postQueue(client, session);
 
   if (!watcher) {
