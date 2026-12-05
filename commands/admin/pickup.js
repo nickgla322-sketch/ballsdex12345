@@ -113,19 +113,24 @@ function buildQueueEmbed(queue) {
 
 function buildTeamsEmbed(teams) {
   const formatTeam = team => {
-    const goalkeeper = team.entries.find(entry => entry.position === 'GK');
     const attackers = team.entries.filter(entry => entry.position === 'Attacker');
     const midfielders = team.entries.filter(entry => entry.position === 'Midfielder/Defender');
+    const goalkeeper = team.entries.find(entry => entry.position === 'GK');
     return [
-      `**GK:** <@${goalkeeper.userId}>`,
-      `**Midfielders/Defenders:** ${midfielders.map(entry => `<@${entry.userId}>`).join(', ') || '-'}`,
-      `**Attackers:** ${attackers.map(entry => `<@${entry.userId}>`).join(', ') || '-'}`,
+      '**ATTACKERS**',
+      attackers.map(entry => `<@${entry.userId}>`).join('\n') || '-',
+      '',
+      '**MIDFIELDERS / DEFENDERS**',
+      midfielders.map(entry => `<@${entry.userId}>`).join('\n') || '-',
+      '',
+      '**GOALKEEPER**',
+      goalkeeper ? `<@${goalkeeper.userId}>` : '-',
     ].join('\n');
   };
 
   return new EmbedBuilder()
     .setColor(0x2ecc71)
-    .setTitle(TEST_MODE ? 'Pickup Test Teams - Random Draw' : 'Pickup Teams - Random Draw')
+    .setTitle('Pickup Teams')
     .addFields(
       { name: '🔵 Team 1', value: formatTeam(teams[0]), inline: true },
       { name: '🔴 Team 2', value: formatTeam(teams[1]), inline: true },
@@ -157,10 +162,7 @@ async function refreshQueue(interaction, queue) {
 
   const message = await channel.messages.fetch(queue.messageId);
   await message.edit({
-    embeds: [
-      buildQueueEmbed(queue),
-      ...(queue.status === 'completed' ? [buildTeamsEmbed(queue.teams)] : []),
-    ],
+    embeds: [buildQueueEmbed(queue)],
     components: [buildButtons(queue.status === 'completed')],
     allowedMentions: { parse: [] },
   });
@@ -187,7 +189,20 @@ async function completeQueueIfFull(interaction, queue) {
     { new: true },
   );
 
-  return completed || PickupQueue.findById(queue._id);
+  if (completed) {
+    const channel = await interaction.client.channels.fetch(completed.channelId);
+    if (!channel?.isTextBased()) {
+      throw new Error('Pickup queue channel is unavailable.');
+    }
+
+    await channel.send({
+      embeds: [buildTeamsEmbed(completed.teams)],
+      allowedMentions: { parse: [] },
+    });
+    return completed;
+  }
+
+  return PickupQueue.findById(queue._id);
 }
 
 async function handlePickupButton(interaction) {
