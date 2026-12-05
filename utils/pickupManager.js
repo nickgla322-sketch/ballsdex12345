@@ -359,6 +359,14 @@ async function finishPickup(client, session, noHost = false, customNotice = null
       hostAnnouncementMessageId: null,
       hostTimeoutMessageId: null,
       hostReminderSentAt: null,
+      hostLinkReceivedAt: null,
+      hostReminderMessageId: null,
+      hostYesVotes: [],
+      hostReadyMessageId: null,
+      hostReadyAt: null,
+      gameStartedVotes: [],
+      threadCloseAt: null,
+      hostLinkReceivedAt: null,
       noHostVotes: [], queueMessageId: null,
     } },
     { new: true },
@@ -656,6 +664,14 @@ async function initialize(client) {
           hostLinkDeadlineAt: null,
           hostAnnouncementMessageId: null,
           hostTimeoutMessageId: null,
+          hostReminderSentAt: null,
+          hostReminderMessageId: null,
+          hostYesVotes: [],
+          hostReadyMessageId: null,
+          hostReadyAt: null,
+          gameStartedVotes: [],
+          threadCloseAt: null,
+          hostLinkReceivedAt: null,
           noHostVotes: [],
           queueMessageId: null,
           channelId: channel.id,
@@ -831,11 +847,11 @@ async function handleMessage(message) {
   if (session.status === 'active') {
     if (message.author.id === session.hostUserId && isPrivateServerLink) {
       const saved = await PickupQueue.updateOne(
-        { _id: session._id, status: 'active', hostUserId: message.author.id, hostLinkDeadlineAt: { $gt: new Date() } },
-        { $set: { hostLinkDeadlineAt: null, hostTimeoutMessageId: null } },
+        { _id: session._id, status: 'active', hostUserId: message.author.id, hostLinkReceivedAt: null },
+        { $set: { hostLinkReceivedAt: new Date() } },
       );
       if (saved.modifiedCount) {
-        await message.reply({ content: 'Private server link received. The match is ready to go!', allowedMentions: { parse: [] } });
+        await message.reply({ content: 'Private server link received. The players will confirm it when the one-minute check appears.', allowedMentions: { parse: [] } });
       }
       return;
     }
@@ -932,6 +948,10 @@ async function handleMessage(message) {
     }
 
     if (response === 'nohost' && session.entries.some(entry => entry.userId === message.author.id)) {
+      if (session.hostLinkReceivedAt) {
+        await message.reply({ content: 'The host has sent the private server link. Reply **yeshost** to the PS check message instead.', allowedMentions: { parse: [] } });
+        return;
+      }
       const deadline = session.hostLinkDeadlineAt ? new Date(session.hostLinkDeadlineAt).getTime() : 0;
       if (deadline && Date.now() < deadline) {
         const secondsLeft = Math.ceil((deadline - Date.now()) / 1000);
@@ -1077,6 +1097,14 @@ async function handleThreadDelete(thread, client) {
         hostLinkDeadlineAt: null,
         hostAnnouncementMessageId: null,
         hostTimeoutMessageId: null,
+        hostReminderSentAt: null,
+        hostReminderMessageId: null,
+        hostYesVotes: [],
+        hostReadyMessageId: null,
+        hostReadyAt: null,
+        gameStartedVotes: [],
+        threadCloseAt: null,
+        hostLinkReceivedAt: null,
         noHostVotes: [],
         queueMessageId: null,
       },
