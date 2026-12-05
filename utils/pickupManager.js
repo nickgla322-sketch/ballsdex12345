@@ -386,6 +386,12 @@ async function activateHost(client, session, userId, sourceStatus) {
       hostAnnouncementMessageId: null,
       hostTimeoutMessageId: null,
       hostReminderSentAt: null,
+      hostReminderMessageId: null,
+      hostYesVotes: [],
+      hostReadyMessageId: null,
+      hostReadyAt: null,
+      gameStartedVotes: [],
+      threadCloseAt: null,
     } },
     { new: true },
   );
@@ -563,10 +569,14 @@ async function tick(client) {
         if (thread && thread.isTextBased()) {
           const players = claimedReminder.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           try {
-            await thread.send({
+            const reminderMessage = await thread.send({
               content: players + '\nDid the host send the PS? If no, say **nohost**. If yes, respond to this message with **yeshost**.',
               allowedMentions: { users: claimedReminder.entries.map(entry => entry.userId) },
             });
+            await PickupQueue.updateOne(
+              { _id: claimedReminder._id, status: 'active', hostUserId: claimedReminder.hostUserId },
+              { $set: { hostReminderMessageId: reminderMessage.id } },
+            );
           } catch (error) {
             await PickupQueue.updateOne(
               { _id: claimedReminder._id, status: 'active', hostUserId: claimedReminder.hostUserId },
@@ -579,9 +589,12 @@ async function tick(client) {
     }
     // The nohost instructions are posted immediately when a host is elected.
     // Keep the deadline in the session so early nohost replies are rejected.
-    if (['high_rank', 'host_vote', 'active'].includes(session.status) && session.threadCreatedAt &&
-        Date.now() - new Date(session.threadCreatedAt).getTime() >= SESSION_TIMEOUT) {
-      await finishPickup(client, session, false);
+    if (['high_rank', 'host_vote', 'active'].includes(session.status) && session.threadCreatedAt) {
+      const fallbackCloseAt = session.hostReadyAt
+        ? new Date(session.hostReadyAt).getTime() + 60 * 60 * 1000
+        : new Date(session.threadCreatedAt).getTime() + SESSION_TIMEOUT;
+      const closeAt = session.threadCloseAt ? new Date(session.threadCloseAt).getTime() : fallbackCloseAt;
+      if (Date.now() >= closeAt) await finishPickup(client, session, false);
     }
   } catch (error) {
     console.error('Pickup background task failed:', error);
@@ -825,6 +838,97 @@ async function handleMessage(message) {
         await message.reply({ content: 'Private server link received. The match is ready to go!', allowedMentions: { parse: [] } });
       }
       return;
+    }
+
+    if (session.entries.some(entry => entry.userId === message.author.id)) {
+      if (response === 'yeshost') {
+        if (!session.hostReminderMessageId || message.reference?.messageId !== session.hostReminderMessageId) {
+          await message.reply({ content: 'Please reply directly to the host PS check message with **yeshost**.', allowedMentions: { parse: [] } });
+          return;
+        }
+        const vote = await PickupQueue.findOneAndUpdate(
+          {
+            _id: session._id,
+            status: 'active',
+            hostUserId: session.hostUserId,
+            hostReminderMessageId: session.hostReminderMessageId,
+            hostYesVotes: { $ne: message.author.id },
+            hostReadyAt: null,
+          },
+          { $addToSet: { hostYesVotes: message.author.id } },
+          { new: true },
+        );
+        if (!vote) {
+          const latest = await PickupQueue.findById(session._id);
+          if (latest?.hostYesVotes?.includes(message.author.id)) {
+            await message.reply({ content: 'You have already confirmed that the host sent the PS.', allowedMentions: { parse: [] } });
+          }
+          return;
+        }
+        await message.reply({
+          content: 'yeshost ' + vote.hostYesVotes.length + '/' + vote.entries.length,
+          allowedMentions: { parse: [] },
+        });
+        if (vote.hostYesVotes.length === vote.entries.length) {
+          const readyThread = await message.client.channels.fetch(vote.threadId).catch(() => null);
+          if (!readyThread || !readyThread.isTextBased()) return;
+          const players = vote.entries.map(entry => '<@' + entry.userId + '>').join(' ');
+          const readyPrompt = await readyThread.send({
+            content: players + '\\nJoin the private server link that the host sent. Once the game starts, come back to this and say **gamestarted**.',
+            allowedMentions: { users: vote.entries.map(entry => entry.userId) },
+          });
+          await PickupQueue.updateOne(
+            { _id: vote._id, status: 'active', hostUserId: vote.hostUserId, hostReadyAt: null },
+            { $set: { hostReadyMessageId: readyPrompt.id, hostReadyAt: new Date() } },
+          );
+        }
+        return;
+      }
+
+      if (response === 'gamestarted') {
+        if (!session.hostReadyMessageId || message.reference?.messageId !== session.hostReadyMessageId) {
+          await message.reply({ content: 'Please reply directly to the message asking you to say **gamestarted**.', allowedMentions: { parse: [] } });
+          return;
+        }
+        const vote = await PickupQueue.findOneAndUpdate(
+          {
+            _id: session._id,
+            status: 'active',
+            hostReadyMessageId: session.hostReadyMessageId,
+            gameStartedVotes: { $ne: message.author.id },
+            threadCloseAt: null,
+          },
+          { $addToSet: { gameStartedVotes: message.author.id } },
+          { new: true },
+        );
+        if (!vote) {
+          const latest = await PickupQueue.findById(session._id);
+          if (latest?.gameStartedVotes?.includes(message.author.id)) {
+            await message.reply({ content: 'You have already confirmed that the game started.', allowedMentions: { parse: [] } });
+          }
+          return;
+        }
+        const requiredVotes = Math.floor(vote.entries.length / 2) + 1;
+        await message.reply({
+          content: 'gamestarted ' + vote.gameStartedVotes.length + '/' + requiredVotes,
+          allowedMentions: { parse: [] },
+        });
+        if (vote.gameStartedVotes.length >= requiredVotes) {
+          const closeAt = new Date(Date.now() + 25 * 60 * 1000);
+          const scheduled = await PickupQueue.findOneAndUpdate(
+            { _id: vote._id, status: 'active', threadCloseAt: null },
+            { $set: { threadCloseAt: closeAt } },
+            { new: true },
+          );
+          if (scheduled) {
+            await message.channel.send({
+              content: 'More than half of the players confirmed the game started. This thread will close in 25 minutes.',
+              allowedMentions: { parse: [] },
+            });
+          }
+        }
+        return;
+      }
     }
 
     if (response === 'nohost' && session.entries.some(entry => entry.userId === message.author.id)) {
