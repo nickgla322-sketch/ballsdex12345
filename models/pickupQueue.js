@@ -31,6 +31,10 @@ const pickupQueueSchema = new mongoose.Schema({
   highRankDeadlineAt: { type: Date, default: null },
   activeStatusMessageId: { type: String, default: null },
   hostUserId: { type: String, default: null },
+  failedHostUserIds: { type: [String], default: [] },
+  hostLinkDeadlineAt: { type: Date, default: null },
+  hostAnnouncementMessageId: { type: String, default: null },
+  hostTimeoutMessageId: { type: String, default: null },
   noHostVotes: { type: [String], default: [] },
 }, { timestamps: true });
 
