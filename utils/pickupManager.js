@@ -95,6 +95,10 @@ async function getSession(client) {
   } else if (session.status !== 'waiting') {
     await updateQueuePost(client, session, true).catch(() => {});
   }
+  // Recover if the process restarted after marking the queue full but before creating its thread.
+  if (session.status === 'high_rank' && !session.threadId && session.queueMessageId) {
+    await createHostingThread(client, session);
+  }
   return PickupQueue.findOne({ key: 'main' });
 }
 
@@ -168,6 +172,7 @@ async function createHostingThread(client, session) {
     autoArchiveDuration: 60,
     reason: 'Pickup queue filled',
   });
+  await PickupQueue.updateOne({ _id: session._id, status: 'high_rank' }, { $set: { threadId: thread.id } });
   await Promise.allSettled(session.entries.map(entry => thread.members.add(entry.userId)));
   const players = session.entries.map(entry => '<@' + entry.userId + '>').join(' ');
   await thread.send({
@@ -184,7 +189,6 @@ async function createHostingThread(client, session) {
     new ButtonBuilder().setCustomId('pickup_highrank_host:' + session._id).setLabel('Host').setStyle(ButtonStyle.Success),
   );
   await thread.send({ embeds: [hostEmbed], components: [hostButton], allowedMentions: { parse: [] } });
-  await PickupQueue.updateOne({ _id: session._id, status: 'high_rank' }, { $set: { threadId: thread.id } });
 }
 
 async function enterHostVote(client, session) {
