@@ -23,7 +23,7 @@ const pickupQueueSchema = new mongoose.Schema({
   createdBy: { type: String, required: true },
   status: {
     type: String,
-    enum: ['open', 'completed'],
+    enum: ['open', 'completed', 'timed_out'],
     default: 'open',
     index: true,
   },
