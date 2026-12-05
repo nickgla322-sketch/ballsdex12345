@@ -364,6 +364,9 @@ async function finishPickup(client, session, noHost = false, customNotice = null
       hostYesVotes: [],
       hostReadyMessageId: null,
       hostReadyAt: null,
+      gameNeverStartedVotes: [],
+      gameDecisionReminderAt: null,
+      gameDecisionReminderMessageId: null,
       gameStartedVotes: [],
       threadCloseAt: null,
       noHostVotes: [], queueMessageId: null,
@@ -397,6 +400,9 @@ async function activateHost(client, session, userId, sourceStatus) {
       hostYesVotes: [],
       hostReadyMessageId: null,
       hostReadyAt: null,
+      gameNeverStartedVotes: [],
+      gameDecisionReminderAt: null,
+      gameDecisionReminderMessageId: null,
       gameStartedVotes: [],
       threadCloseAt: null,
     } },
@@ -594,6 +600,37 @@ async function tick(client) {
         }
       }
     }
+    if (session.status === 'active' && session.hostReadyAt && !session.threadCloseAt &&
+        !session.gameDecisionReminderAt &&
+        Date.now() >= new Date(session.hostReadyAt).getTime() + 60 * 1000) {
+      const claimedReminder = await PickupQueue.findOneAndUpdate(
+        { _id: session._id, status: 'active', hostReadyAt: session.hostReadyAt, threadCloseAt: null, gameDecisionReminderAt: null },
+        { $set: { gameDecisionReminderAt: new Date() } },
+        { new: true },
+      );
+      if (claimedReminder) {
+        const thread = await client.channels.fetch(claimedReminder.threadId).catch(() => null);
+        if (thread && thread.isTextBased()) {
+          const players = claimedReminder.entries.map(entry => '<@' + entry.userId + '>').join(' ');
+          try {
+            const reminder = await thread.send({
+              content: players + '\nDid the game start? If so, reply **gamestarted**. If it never started, reply **gameneverstarted**.',
+              allowedMentions: { users: claimedReminder.entries.map(entry => entry.userId) },
+            });
+            await PickupQueue.updateOne(
+              { _id: claimedReminder._id, status: 'active', threadCloseAt: null },
+              { $set: { gameDecisionReminderMessageId: reminder.id } },
+            );
+          } catch (error) {
+            await PickupQueue.updateOne(
+              { _id: claimedReminder._id, status: 'active', threadCloseAt: null },
+              { $set: { gameDecisionReminderAt: null } },
+            );
+            throw error;
+          }
+        }
+      }
+    }
     // The nohost instructions are posted immediately when a host is elected.
     // Keep the deadline in the session so early nohost replies are rejected.
     if (['high_rank', 'host_vote', 'active'].includes(session.status) && session.threadCreatedAt) {
@@ -668,6 +705,9 @@ async function initialize(client) {
           hostYesVotes: [],
           hostReadyMessageId: null,
           hostReadyAt: null,
+      gameNeverStartedVotes: [],
+      gameDecisionReminderAt: null,
+      gameDecisionReminderMessageId: null,
           gameStartedVotes: [],
           threadCloseAt: null,
           hostLinkReceivedAt: null,
@@ -869,6 +909,9 @@ async function handleMessage(message) {
             hostReminderMessageId: session.hostReminderMessageId,
             hostYesVotes: { $ne: message.author.id },
             hostReadyAt: null,
+      gameNeverStartedVotes: [],
+      gameDecisionReminderAt: null,
+      gameDecisionReminderMessageId: null,
           },
           { $addToSet: { hostYesVotes: message.author.id } },
           { new: true },
@@ -890,7 +933,7 @@ async function handleMessage(message) {
           if (!readyThread || !readyThread.isTextBased()) return;
           const players = vote.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           const readyPrompt = await readyThread.send({
-            content: players + '\\nJoin the private server link that the host sent. Once the game starts, come back to this and say **gamestarted**.',
+            content: players + '\nJoin the private server link that the host sent. Once the game starts, reply **gamestarted**. If the game never starts, reply **gameneverstarted**.',
             allowedMentions: { users: vote.entries.map(entry => entry.userId) },
           });
           await PickupQueue.updateOne(
@@ -901,35 +944,48 @@ async function handleMessage(message) {
         return;
       }
 
-      if (response === 'gamestarted') {
-        if (!session.hostReadyMessageId || message.reference?.messageId !== session.hostReadyMessageId) {
-          await message.reply({ content: 'Please reply directly to the message asking you to say **gamestarted**.', allowedMentions: { parse: [] } });
+      if (response === 'gamestarted' || response === 'gameneverstarted') {
+        const isNeverStarted = response === 'gameneverstarted';
+        const validPromptIds = [session.hostReadyMessageId, session.gameDecisionReminderMessageId].filter(Boolean);
+        if (!validPromptIds.includes(message.reference?.messageId)) {
+          await message.reply({ content: 'Please reply directly to the game status message with **gamestarted** or **gameneverstarted**.', allowedMentions: { parse: [] } });
+          return;
+        }
+        const voteField = isNeverStarted ? 'gameNeverStartedVotes' : 'gameStartedVotes';
+        const existingVotes = isNeverStarted ? (session.gameNeverStartedVotes || []) : (session.gameStartedVotes || []);
+        if (existingVotes.includes(message.author.id)) {
+          await message.reply({ content: 'You have already voted on the game status.', allowedMentions: { parse: [] } });
           return;
         }
         const vote = await PickupQueue.findOneAndUpdate(
           {
             _id: session._id,
             status: 'active',
-            hostReadyMessageId: session.hostReadyMessageId,
-            gameStartedVotes: { $ne: message.author.id },
+            [voteField]: { $ne: message.author.id },
             threadCloseAt: null,
           },
-          { $addToSet: { gameStartedVotes: message.author.id } },
+          { $addToSet: { [voteField]: message.author.id } },
           { new: true },
         );
-        if (!vote) {
-          const latest = await PickupQueue.findById(session._id);
-          if (latest?.gameStartedVotes?.includes(message.author.id)) {
-            await message.reply({ content: 'You have already confirmed that the game started.', allowedMentions: { parse: [] } });
-          }
-          return;
-        }
-        const requiredVotes = Math.floor(vote.entries.length / 2) + 1;
+        if (!vote) return;
+
+        const requiredVotes = isNeverStarted
+          ? Math.ceil(vote.entries.length / 2)
+          : Math.floor(vote.entries.length / 2) + 1;
+        const voteCount = (vote[voteField] || []).length;
         await message.reply({
-          content: 'gamestarted ' + vote.gameStartedVotes.length + '/' + requiredVotes,
+          content: response + ' ' + voteCount + '/' + requiredVotes,
           allowedMentions: { parse: [] },
         });
-        if (vote.gameStartedVotes.length >= requiredVotes) {
+
+        if (isNeverStarted && voteCount >= requiredVotes) {
+          await finishPickup(
+            message.client,
+            vote,
+            false,
+            'At least half of the players confirmed the game never started. This pickup has been cancelled and a new queue is open below.',
+          );
+        } else if (!isNeverStarted && voteCount >= requiredVotes) {
           const closeAt = new Date(Date.now() + 25 * 60 * 1000);
           const scheduled = await PickupQueue.findOneAndUpdate(
             { _id: vote._id, status: 'active', threadCloseAt: null },
@@ -1102,6 +1158,9 @@ async function handleThreadDelete(thread, client) {
         hostYesVotes: [],
         hostReadyMessageId: null,
         hostReadyAt: null,
+      gameNeverStartedVotes: [],
+      gameDecisionReminderAt: null,
+      gameDecisionReminderMessageId: null,
         gameStartedVotes: [],
         threadCloseAt: null,
         hostLinkReceivedAt: null,
