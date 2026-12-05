@@ -366,7 +366,6 @@ async function finishPickup(client, session, noHost = false, customNotice = null
       hostReadyAt: null,
       gameStartedVotes: [],
       threadCloseAt: null,
-      hostLinkReceivedAt: null,
       noHostVotes: [], queueMessageId: null,
     } },
     { new: true },
