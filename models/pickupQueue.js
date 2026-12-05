@@ -43,6 +43,9 @@ const pickupQueueSchema = new mongoose.Schema({
   hostReadyMessageId: { type: String, default: null },
   hostReadyAt: { type: Date, default: null },
   gameStartedVotes: { type: [String], default: [] },
+  gameNeverStartedVotes: { type: [String], default: [] },
+  gameDecisionReminderAt: { type: Date, default: null },
+  gameDecisionReminderMessageId: { type: String, default: null },
   threadCloseAt: { type: Date, default: null },
   noHostVotes: { type: [String], default: [] },
 }, { timestamps: true });
