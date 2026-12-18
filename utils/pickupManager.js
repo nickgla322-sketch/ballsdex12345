@@ -380,6 +380,7 @@ async function finishPickup(client, session, noHost = false, customNotice = null
       status: 'waiting', entries: [], positionCounts: { Attacker: 0, Midfielder: 0, Defender: 0, GK: 0 }, activityLogs: [], lastActivityAt: new Date(), teams: [], threadId: null, threadCreatedAt: null,
       highRankDeadlineAt: null, activeStatusMessageId: null, hostingMessageId: null, hostUserId: null,
       twoPlayerPingSent: false,
+      fourPlayerPingSent: false,
       hostIsHighRank: false,
       failedHostUserIds: [],
       hostLinkDeadlineAt: null,
@@ -423,6 +424,7 @@ async function activateHost(client, session, userId, sourceStatus) {
       status: 'active',
       hostUserId: userId,
       hostVoteMessageId: null,
+      noHostVotes: [],
       hostLinkDeadlineAt: new Date(Date.now() + (sourceStatus === 'high_rank' ? HIGH_RANK_HOST_LINK_WAIT : HOST_LINK_WAIT)),
       hostIsHighRank: sourceStatus === 'high_rank',
       hostAnnouncementMessageId: null,
@@ -763,6 +765,7 @@ async function initialize(client) {
           lastActivityAt: new Date(),
           teams: [],
           twoPlayerPingSent: false,
+      fourPlayerPingSent: false,
           threadId: null,
           threadCreatedAt: null,
           highRankDeadlineAt: null,
@@ -933,6 +936,34 @@ async function handleSelect(interaction) {
         await PickupQueue.updateOne(
           { _id: updated._id, twoPlayerPingSent: true, status: { $in: ['waiting', 'high_rank'] } },
           { $set: { twoPlayerPingSent: false } },
+        );
+        throw error;
+      }
+    }
+  }
+
+  if (updated.entries.length >= 4) {
+    const shouldPingFour = await PickupQueue.findOneAndUpdate(
+      {
+        _id: updated._id,
+        status: { $in: ['waiting', 'high_rank'] },
+        fourPlayerPingSent: { $ne: true },
+        $expr: { $gte: [{ $size: '$entries' }, 4] },
+      },
+      { $set: { fourPlayerPingSent: true } },
+      { new: true },
+    );
+    if (shouldPingFour) {
+      const channel = await mainChannel(interaction.client);
+      try {
+        await channel.send({
+          content: '4 people have joined the Queue, <@&' + PING_ROLE_ID + '> join up!',
+          allowedMentions: { roles: [PING_ROLE_ID] },
+        });
+      } catch (error) {
+        await PickupQueue.updateOne(
+          { _id: updated._id, fourPlayerPingSent: true, status: { $in: ['waiting', 'high_rank'] } },
+          { $set: { fourPlayerPingSent: false } },
         );
         throw error;
       }
@@ -1241,6 +1272,7 @@ async function handleChannelDelete(thread, client) {
         lastActivityAt: new Date(),
         teams: [],
         twoPlayerPingSent: false,
+      fourPlayerPingSent: false,
         threadId: null,
         threadCreatedAt: null,
         highRankDeadlineAt: null,
