@@ -389,6 +389,7 @@ async function finishPickup(client, session, noHost = false, customNotice = null
       hostLinkReceivedAt: null,
       hostReminderMessageId: null,
       hostYesVotes: [],
+      hostPollWinner: null,
       hostReadyMessageId: null,
       hostReadyAt: null,
       gameNeverStartedVotes: [],
@@ -429,9 +430,11 @@ async function activateHost(client, session, userId, sourceStatus) {
       hostReminderSentAt: null,
       hostReminderMessageId: null,
       hostCheckReminderAt: null,
+      hostPollWinner: null,
       hostVoteMessageId: null,
       hostCheckReminderMessageId: null,
       hostYesVotes: [],
+      hostPollWinner: null,
       hostReadyMessageId: null,
       hostReadyAt: null,
       gameNeverStartedVotes: [],
@@ -785,6 +788,7 @@ async function initialize(client) {
           hostReminderSentAt: null,
           hostReminderMessageId: null,
           hostCheckReminderAt: null,
+          hostPollWinner: null,
           hostVoteMessageId: null,
           hostCheckReminderMessageId: null,
           hostYesVotes: [],
@@ -1035,26 +1039,25 @@ async function handleMessage(message) {
         await message.channel.send({ content: response + ' vote: ' + count + '/4', allowedMentions: { parse: [] } });
         if (count < 4) return;
         if (response === 'yes') {
-          const players = vote.entries.map(entry => '<@' + entry.userId + '>').join(' ');
+          const players = winner.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           const ready = await sendPinned(message.channel, {
             content: players + '\n<@everyone> The host sent the PS link. Join the host\'s link now. Once the game starts, type **gamestarted** here. If it never starts, type **gameneverstarted**.',
             allowedMentions: { parse: ['everyone'], users: vote.entries.map(entry => entry.userId) },
           });
           await PickupQueue.updateOne(
-            { _id: vote._id, status: 'active', hostUserId: vote.hostUserId, hostReadyAt: null },
+            { _id: winner._id, status: 'active', hostUserId: winner.hostUserId, hostReadyAt: null, hostPollWinner: 'yes' },
             { $set: { hostReadyMessageId: ready.id, hostReadyAt: new Date() } },
           );
         } else {
-          const failedHostId = vote.hostUserId;
+          const failedHostId = winner.hostUserId;
           const updated = await PickupQueue.findOneAndUpdate(
-            { _id: vote._id, status: 'active', hostUserId: failedHostId, noHostVotes: { $size: vote.noHostVotes.length } },
+            { _id: winner._id, status: 'active', hostUserId: failedHostId, hostPollWinner: 'no', noHostVotes: { $size: winner.noHostVotes.length } },
             { $addToSet: { failedHostUserIds: failedHostId },
               $set: { status: 'host_vote', hostUserId: null, hostVoteMessageId: null, hostLinkDeadlineAt: null,
                 hostAnnouncementMessageId: null, hostTimeoutMessageId: null, hostReminderSentAt: null,
                 hostReminderMessageId: null,
                 hostCheckReminderAt: null,
-                hostVoteMessageId: null,
-                hostCheckReminderMessageId: null, hostCheckReminderAt: null, hostCheckReminderMessageId: null,
+                hostPollWinner: null, hostCheckReminderMessageId: null, hostVoteMessageId: null, hostPollWinner: null,
                 hostLinkReceivedAt: null, hostYesVotes: [], noHostVotes: [] } },
             { new: true },
           );
@@ -1256,6 +1259,7 @@ async function handleChannelDelete(thread, client) {
         hostReminderSentAt: null,
         hostReminderMessageId: null,
         hostCheckReminderAt: null,
+        hostPollWinner: null,
         hostVoteMessageId: null,
         hostCheckReminderMessageId: null,
         hostYesVotes: [],
