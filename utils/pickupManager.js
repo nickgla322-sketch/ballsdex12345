@@ -606,7 +606,7 @@ async function tick(client) {
         const cutoff = new Date(Date.now() - QUEUE_TIMEOUT);
         const fresh = await PickupQueue.findOneAndUpdate(
           { _id: session._id, status: 'waiting', lastActivityAt: { $lte: cutoff } },
-          { $set: { entries: [], positionCounts: { Attacker: 0, Midfielder: 0, Defender: 0, GK: 0 }, activityLogs: [], lastActivityAt: new Date(), queueMessageId: null, twoPlayerPingSent: false } },
+          { $set: { entries: [], positionCounts: { Attacker: 0, Midfielder: 0, Defender: 0, GK: 0 }, activityLogs: [], lastActivityAt: new Date(), queueMessageId: null, twoPlayerPingSent: false, fourPlayerPingSent: false } },
           { new: true },
         );
         if (fresh) await postQueue(client, fresh);
