@@ -44,6 +44,8 @@ const pickupQueueSchema = new mongoose.Schema({
   hostAnnouncementMessageId: { type: String, default: null },
   hostTimeoutMessageId: { type: String, default: null },
   hostReminderSentAt: { type: Date, default: null },
+  hostCheckReminderAt: { type: Date, default: null },
+  hostCheckReminderMessageId: { type: String, default: null },
   hostLinkReceivedAt: { type: Date, default: null },
   hostReminderMessageId: { type: String, default: null },
   hostYesVotes: { type: [String], default: [] },
