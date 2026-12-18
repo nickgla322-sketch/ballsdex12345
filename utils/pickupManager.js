@@ -25,12 +25,12 @@ async function updateLiveVoteCounter(channel, messageId, counterLine) {
   if (!channel || !messageId) return;
   const prompt = await channel.messages.fetch(messageId).catch(() => null);
   if (!prompt) return;
-  const lines = (prompt.content || '').split('\\n');
+  const lines = (prompt.content || '').split('\n');
   const marker = lines.findIndex(line => line.startsWith('📊 **Live votes:**'));
   const formatted = '📊 **Live votes:** ' + counterLine;
   if (marker >= 0) lines[marker] = formatted;
   else lines.push('', formatted);
-  await prompt.edit({ content: lines.join('\\n'), allowedMentions: { parse: [] } }).catch(error => {
+  await prompt.edit({ content: lines.join('\n'), allowedMentions: { parse: [] } }).catch(error => {
     console.warn('[Pickup] Could not update live vote counter:', error.message);
   });
 }
@@ -648,7 +648,7 @@ async function tick(client) {
           const players = claimedReminder.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           try {
             const reminderMessage = await sendPinned(thread, {
-              content: players + '\n@everyone Did <@' + claimedReminder.hostUserId + '> send the PS link? Type **yes** or **no** in this channel. The first side to reach **4 votes** wins. You do not need to reply to this message.\\n📊 **Live votes:** YES 0/4 | NO 0/4',
+              content: players + '\n@everyone Did <@' + claimedReminder.hostUserId + '> send the PS link? Type **yes** or **no** in this channel. The first side to reach **4 votes** wins. You do not need to reply to this message.\n📊 **Live votes:** YES 0/4 | NO 0/4',
               allowedMentions: { parse: ['everyone'], users: claimedReminder.entries.map(entry => entry.userId) },
             });
             await PickupQueue.updateOne(
@@ -677,7 +677,7 @@ async function tick(client) {
         if (thread && thread.isTextBased()) {
           const players = claimedSecond.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           const second = await sendPinned(thread, {
-            content: players + '\n@everyone Reminder: did <@' + claimedSecond.hostUserId + '> send the PS link? Type **yes** or **no** here. First side to **4 votes** wins.\\n📊 **Live votes:** YES ' + (claimedSecond.hostYesVotes || []).length + '/4 | NO ' + (claimedSecond.noHostVotes || []).length + '/4',
+            content: players + '\n@everyone Reminder: did <@' + claimedSecond.hostUserId + '> send the PS link? Type **yes** or **no** here. First side to **4 votes** wins.\n📊 **Live votes:** YES ' + (claimedSecond.hostYesVotes || []).length + '/4 | NO ' + (claimedSecond.noHostVotes || []).length + '/4',
             allowedMentions: { parse: ['everyone'], users: claimedSecond.entries.map(entry => entry.userId) },
           });
           await PickupQueue.updateOne(
@@ -1191,7 +1191,7 @@ async function handleMessage(message) {
               allowedMentions: { users: scheduled.entries.map(entry => entry.userId) },
             });
             const gameEndedPrompt = await sendPinned(message.channel, {
-              content: '@everyone Once the pickup game ends, type **gameended** in this channel to close the pickup channel. **4 players** must vote.\\n📊 **Live votes:** 0/4 players voted to end the pickup',
+              content: '@everyone Once the pickup game ends, type **gameended** in this channel to close the pickup channel. **4 players** must vote.\n📊 **Live votes:** 0/4 players voted to end the pickup',
               allowedMentions: { parse: ['everyone'] },
             });
             await PickupQueue.updateOne(
