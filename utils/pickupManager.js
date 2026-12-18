@@ -430,9 +430,8 @@ async function activateHost(client, session, userId, sourceStatus) {
       hostReminderSentAt: null,
       hostReminderMessageId: null,
       hostCheckReminderAt: null,
-      hostPollWinner: null,
-      hostVoteMessageId: null,
       hostCheckReminderMessageId: null,
+      hostVoteMessageId: null,
       hostYesVotes: [],
       hostPollWinner: null,
       hostReadyMessageId: null,
@@ -792,6 +791,7 @@ async function initialize(client) {
           hostVoteMessageId: null,
           hostCheckReminderMessageId: null,
           hostYesVotes: [],
+          hostPollWinner: null,
           hostReadyMessageId: null,
           hostReadyAt: null,
       gameNeverStartedVotes: [],
@@ -1038,6 +1038,12 @@ async function handleMessage(message) {
         const count = (vote[field] || []).length;
         await message.channel.send({ content: response + ' vote: ' + count + '/4', allowedMentions: { parse: [] } });
         if (count < 4) return;
+        const winner = await PickupQueue.findOneAndUpdate(
+          { _id: vote._id, status: 'active', hostUserId: vote.hostUserId, hostPollWinner: null, hostReadyAt: null },
+          { $set: { hostPollWinner: response } },
+          { new: true },
+        );
+        if (!winner) return;
         if (response === 'yes') {
           const players = winner.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           const ready = await sendPinned(message.channel, {
@@ -1056,8 +1062,8 @@ async function handleMessage(message) {
               $set: { status: 'host_vote', hostUserId: null, hostVoteMessageId: null, hostLinkDeadlineAt: null,
                 hostAnnouncementMessageId: null, hostTimeoutMessageId: null, hostReminderSentAt: null,
                 hostReminderMessageId: null,
-                hostCheckReminderAt: null,
-                hostPollWinner: null, hostCheckReminderMessageId: null, hostVoteMessageId: null, hostPollWinner: null,
+                hostCheckReminderAt: null, hostCheckReminderMessageId: null,
+                hostVoteMessageId: null, hostPollWinner: null,
                 hostLinkReceivedAt: null, hostYesVotes: [], noHostVotes: [] } },
             { new: true },
           );
@@ -1263,6 +1269,7 @@ async function handleChannelDelete(thread, client) {
         hostVoteMessageId: null,
         hostCheckReminderMessageId: null,
         hostYesVotes: [],
+        hostPollWinner: null,
         hostReadyMessageId: null,
         hostReadyAt: null,
         gameNeverStartedVotes: [],
