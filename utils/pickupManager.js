@@ -15,6 +15,12 @@ const HIGH_RANK_HOST_LINK_WAIT = 30 * 60 * 1000;
 const SESSION_TIMEOUT = 30 * 60 * 1000;
 const POSITIONS = ['Attacker', 'Midfielder', 'Defender', 'GK'];
 
+async function sendPinned(channel, payload) {
+  const message = await channel.send(payload);
+  await message.pin().catch(error => console.warn('[Pickup] Could not pin important message:', error.message));
+  return message;
+}
+
 function positionCountField(position) {
   return 'positionCounts.' + position;
 }
@@ -399,7 +405,7 @@ async function finishPickup(client, session, noHost = false, customNotice = null
   if (!reset) return;
   await closeOldThread(client, session);
   const channel = await mainChannel(client);
-  await channel.send({
+  await sendPinned(channel, {
     content: customNotice || (noHost
       ? 'Three hosting attempts ended without a private server link. This pickup has been cancelled. A new queue is open below.'
       : 'Pickup has ended. A new queue is open below.'),
@@ -421,6 +427,8 @@ async function activateHost(client, session, userId, sourceStatus) {
       hostTimeoutMessageId: null,
       hostReminderSentAt: null,
       hostReminderMessageId: null,
+      hostCheckReminderAt: null,
+      hostCheckReminderMessageId: null,
       hostYesVotes: [],
       hostReadyMessageId: null,
       hostReadyAt: null,
@@ -453,22 +461,19 @@ async function activateHost(client, session, userId, sourceStatus) {
       }).catch(() => {});
     }
   }
-  const announcementMessage = await thread.send({
+  const announcementMessage = await sendPinned(thread, {
     content: announcement,
     allowedMentions: { users: [userId] },
   });
   let gameEndedPrompt = null;
   if (sourceStatus === 'high_rank') {
     const players = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
-    gameEndedPrompt = await thread.send({
+    gameEndedPrompt = await sendPinned(thread, {
       content: players + '\nOnce the game ends, reply directly to this message with **gameended**. If at least half of the players confirm, this channel will close and a new pickup queue will open.',
       allowedMentions: { users: updated.entries.map(entry => entry.userId) },
     });
   }
-  const timeoutPrompt = sourceStatus === 'high_rank' ? null : await announcementMessage.reply({
-    content: 'If <@' + userId + '> does not send the private server (PS) link within **1 minute**, respond to this message with **nohost**. Another host will then be selected.',
-    allowedMentions: { parse: [] },
-  });
+  const timeoutPrompt = null;
   await PickupQueue.updateOne(
     { _id: updated._id, status: 'active', hostUserId: userId },
     { $set: {
@@ -525,7 +530,7 @@ async function createHostingChannel(client, session) {
     content: players + ' A pickup has filled! Check the teams and hosting request below.',
     allowedMentions: { users: session.entries.map(entry => entry.userId) },
   });
-  await scrimChannel.send({ embeds: [teamsEmbed(session.teams)], allowedMentions: { parse: [] } });
+  await sendPinned(scrimChannel, { embeds: [teamsEmbed(session.teams)], allowedMentions: { parse: [] } });
   const hostEmbed = new EmbedBuilder()
     .setColor(0xf1c40f)
     .setTitle('High Rank Hosting')
@@ -535,7 +540,7 @@ async function createHostingChannel(client, session) {
   const hostButton = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('pickup_highrank_host:' + session._id).setLabel('Host').setStyle(ButtonStyle.Success),
   );
-  const hostPrompt = await scrimChannel.send({
+  const hostPrompt = await sendPinned(scrimChannel, {
     content: '<@&' + HIGH_RANK_ROLE_ID + '> A high-rank host is needed for this pickup.',
     embeds: [hostEmbed],
     components: [hostButton],
@@ -567,7 +572,7 @@ async function enterHostVote(client, session) {
     }
   }
   const players = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
-  await thread.send({
+  await sendPinned(thread, {
     content: players + '\nNo high rank is currently available to host this scrim. Discuss who can host and send the private server (PS) link.\n\nIf someone can host, send **host** in this channel. If nobody can host, send **nohost**. Each player can vote once. If more than half of the players vote nohost, the pickup will be cancelled automatically.\n\nThis pickup channel will close automatically after 30 minutes.',
     allowedMentions: { users: updated.entries.map(entry => entry.userId) },
   });
@@ -630,8 +635,8 @@ async function tick(client) {
         if (thread && thread.isTextBased()) {
           const players = claimedReminder.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           try {
-            const reminderMessage = await thread.send({
-              content: players + '\nDid the host send the PS? If no, say **nohost**. If yes, respond to this message with **yeshost**.',
+            const reminderMessage = await sendPinned(thread, {
+              content: players + '\nDid <@' + claimedReminder.hostUserId + '> send the PS link? Type **yes** or **no** in this channel. The first side to reach **4 votes** wins. You do not need to reply to this message.',
               allowedMentions: { users: claimedReminder.entries.map(entry => entry.userId) },
             });
             await PickupQueue.updateOne(
@@ -645,6 +650,28 @@ async function tick(client) {
             );
             throw error;
           }
+        }
+      }
+    }
+    if (session.status === 'active' && !session.hostIsHighRank && session.hostReminderSentAt &&
+        !session.hostCheckReminderAt && Date.now() >= new Date(session.hostReminderSentAt).getTime() + 30 * 1000) {
+      const claimedSecond = await PickupQueue.findOneAndUpdate(
+        { _id: session._id, status: 'active', hostUserId: session.hostUserId, hostCheckReminderAt: null, hostReadyAt: null },
+        { $set: { hostCheckReminderAt: new Date() } },
+        { new: true },
+      );
+      if (claimedSecond) {
+        const thread = await client.channels.fetch(claimedSecond.threadId).catch(() => null);
+        if (thread && thread.isTextBased()) {
+          const players = claimedSecond.entries.map(entry => '<@' + entry.userId + '>').join(' ');
+          const second = await sendPinned(thread, {
+            content: players + '\nReminder: did <@' + claimedSecond.hostUserId + '> send the PS link? Type **yes** or **no** here. First side to **4 votes** wins.',
+            allowedMentions: { users: claimedSecond.entries.map(entry => entry.userId) },
+          });
+          await PickupQueue.updateOne(
+            { _id: claimedSecond._id, status: 'active', hostUserId: claimedSecond.hostUserId },
+            { $set: { hostCheckReminderMessageId: second.id } },
+          );
         }
       }
     }
@@ -754,6 +781,8 @@ async function initialize(client) {
           hostTimeoutMessageId: null,
           hostReminderSentAt: null,
           hostReminderMessageId: null,
+          hostCheckReminderAt: null,
+          hostCheckReminderMessageId: null,
           hostYesVotes: [],
           hostReadyMessageId: null,
           hostReadyAt: null,
@@ -976,57 +1005,75 @@ async function handleMessage(message) {
     }
 
     if (session.entries.some(entry => entry.userId === message.author.id)) {
-      if (response === 'yeshost') {
-        if (session.hostIsHighRank) return;
-        if (!session.hostReminderMessageId || message.reference?.messageId !== session.hostReminderMessageId) {
-          await message.reply({ content: 'Please reply directly to the host PS check message with **yeshost**.', allowedMentions: { parse: [] } });
+      if (response === 'yes' || response === 'no') {
+        if (session.hostIsHighRank || !session.hostReminderMessageId || !session.hostReminderSentAt) return;
+        if (response === 'yes' && !session.hostLinkReceivedAt) {
+          await message.reply({ content: 'The host has not sent a PS link yet, so a yes vote cannot count.', allowedMentions: { parse: [] } });
           return;
         }
+        const field = response === 'yes' ? 'hostYesVotes' : 'noHostVotes';
+        const otherField = response === 'yes' ? 'noHostVotes' : 'hostYesVotes';
         const vote = await PickupQueue.findOneAndUpdate(
-          {
-            _id: session._id,
-            status: 'active',
-            hostUserId: session.hostUserId,
-            hostReminderMessageId: session.hostReminderMessageId,
-            hostYesVotes: { $ne: message.author.id },
-            hostReadyAt: null,
-          },
-          { $addToSet: { hostYesVotes: message.author.id } },
+          { _id: session._id, status: 'active', hostUserId: session.hostUserId,
+            hostReminderMessageId: session.hostReminderMessageId, hostReadyAt: null,
+            [field]: { $ne: message.author.id }, [otherField]: { $ne: message.author.id } },
+          { $addToSet: { [field]: message.author.id } },
           { new: true },
         );
         if (!vote) {
           const latest = await PickupQueue.findById(session._id);
-          if (latest?.hostYesVotes?.includes(message.author.id)) {
-            await message.reply({ content: 'You have already confirmed that the host sent the PS.', allowedMentions: { parse: [] } });
+          if (latest?.[field]?.includes(message.author.id) || latest?.[otherField]?.includes(message.author.id)) {
+            await message.reply({ content: 'Your vote has already been counted for this PS check.', allowedMentions: { parse: [] } });
           }
           return;
         }
-        const requiredYesVotes = Math.ceil(vote.entries.length / 2);
-        await message.reply({
-          content: 'yeshost ' + vote.hostYesVotes.length + '/' + requiredYesVotes,
-          allowedMentions: { parse: [] },
-        });
-        if (vote.hostYesVotes.length >= requiredYesVotes) {
-          const readyThread = await message.client.channels.fetch(vote.threadId).catch(() => null);
-          if (!readyThread || !readyThread.isTextBased()) return;
+        const count = (vote[field] || []).length;
+        await message.channel.send({ content: response + ' vote: ' + count + '/4', allowedMentions: { parse: [] } });
+        if (count < 4) return;
+        if (response === 'yes') {
           const players = vote.entries.map(entry => '<@' + entry.userId + '>').join(' ');
-          const readyPrompt = await readyThread.send({
-            content: players + '\nJoin the private server link that the host sent. Once the game starts, reply **gamestarted**. If the game never starts, reply **gameneverstarted**.',
-            allowedMentions: { users: vote.entries.map(entry => entry.userId) },
+          const ready = await sendPinned(message.channel, {
+            content: players + '\n<@everyone> The host sent the PS link. Join the host\'s link now. Once the game starts, type **gamestarted** here. If it never starts, type **gameneverstarted**.',
+            allowedMentions: { parse: ['everyone'], users: vote.entries.map(entry => entry.userId) },
           });
           await PickupQueue.updateOne(
             { _id: vote._id, status: 'active', hostUserId: vote.hostUserId, hostReadyAt: null },
-            { $set: { hostReadyMessageId: readyPrompt.id, hostReadyAt: new Date() } },
+            { $set: { hostReadyMessageId: ready.id, hostReadyAt: new Date() } },
           );
+        } else {
+          const failedHostId = vote.hostUserId;
+          const updated = await PickupQueue.findOneAndUpdate(
+            { _id: vote._id, status: 'active', hostUserId: failedHostId, noHostVotes: { $size: vote.noHostVotes.length } },
+            { $addToSet: { failedHostUserIds: failedHostId },
+              $set: { status: 'host_vote', hostUserId: null, hostLinkDeadlineAt: null,
+                hostAnnouncementMessageId: null, hostTimeoutMessageId: null, hostReminderSentAt: null,
+                hostReminderMessageId: null,
+                hostCheckReminderAt: null,
+                hostCheckReminderMessageId: null, hostCheckReminderAt: null, hostCheckReminderMessageId: null,
+                hostLinkReceivedAt: null, hostYesVotes: [], noHostVotes: [] } },
+            { new: true },
+          );
+          if (!updated) return;
+          if (updated.failedHostUserIds.length >= 3) {
+            await finishPickup(message.client, updated, true,
+              'Three different hosts failed to send a PS link. This pickup has ended. A new queue is open below.');
+            return;
+          }
+          await sendPinned(message.channel, {
+            content: '<@' + failedHostId + '> did not get enough confirmation for the PS link. A new host can now type **host**. Failed hosts cannot volunteer again.',
+            allowedMentions: { users: [failedHostId] },
+          });
         }
         return;
       }
 
+      if (response === 'yeshost') {
+        await message.reply({ content: 'Use **yes** or **no** for the host PS check.', allowedMentions: { parse: [] } });
+        return;
+      }
+
       if (response === 'gameended') {
-        if (!session.gameEndedPromptMessageId || message.reference?.messageId !== session.gameEndedPromptMessageId) {
-          await message.reply({ content: 'Please reply directly to the game-ended prompt with **gameended**.', allowedMentions: { parse: [] } });
-          return;
-        }
+        if (!session.gameEndedPromptMessageId) return;
         // Count game-ended votes whenever a player replies to the active
         // pickup's game-ended prompt. The prompt itself establishes the context;
         // do not gate this on PS-link or gamestarted timestamps.
@@ -1052,7 +1099,7 @@ async function handleMessage(message) {
           }
           return;
         }
-        const requiredVotes = Math.ceil(vote.entries.length / 2);
+        const requiredVotes = 4;
         const voteCount = vote.gameEndedVotes.length;
         await message.reply({ content: 'gameended ' + voteCount + '/' + requiredVotes, allowedMentions: { parse: [] } });
         if (voteCount >= requiredVotes) {
@@ -1065,10 +1112,7 @@ async function handleMessage(message) {
       if (response === 'gamestarted' || response === 'gameneverstarted') {
         const isNeverStarted = response === 'gameneverstarted';
         const validPromptIds = [session.hostReadyMessageId, session.gameDecisionReminderMessageId].filter(Boolean);
-        if (!validPromptIds.includes(message.reference?.messageId)) {
-          await message.reply({ content: 'Please reply directly to the game status message with **gamestarted** or **gameneverstarted**.', allowedMentions: { parse: [] } });
-          return;
-        }
+        if (!validPromptIds.length) return;
         const voteField = isNeverStarted ? 'gameNeverStartedVotes' : 'gameStartedVotes';
         const existingVotes = isNeverStarted ? (session.gameNeverStartedVotes || []) : (session.gameStartedVotes || []);
         if (existingVotes.includes(message.author.id)) {
@@ -1116,16 +1160,14 @@ async function handleMessage(message) {
               content: players + '\nMore than half of the players confirmed the game started. Play **one 10-minute game**, with a few extra minutes if you want. This pickup channel will automatically close in **30 minutes**, and then a new pickup queue will be posted.',
               allowedMentions: { users: scheduled.entries.map(entry => entry.userId) },
             });
-            if (!scheduled.hostIsHighRank) {
-              const gameEndedPrompt = await message.channel.send({
-                content: players + '\nOnce the game ends, reply directly to this message with **gameended**. If at least half of the players confirm that the game ended, this channel will close and a new pickup queue will start.',
-                allowedMentions: { users: scheduled.entries.map(entry => entry.userId) },
-              });
-              await PickupQueue.updateOne(
-                { _id: scheduled._id, status: 'active', threadCloseAt: scheduled.threadCloseAt, gameEndedPromptMessageId: null },
-                { $set: { gameEndedPromptMessageId: gameEndedPrompt.id } },
-              );
-            }
+            const gameEndedPrompt = await sendPinned(message.channel, {
+              content: '<@everyone> Once the pickup game ends, type **gameended** in this channel to close the pickup channel. **4 players** must vote.',
+              allowedMentions: { parse: ['everyone'] },
+            });
+            await PickupQueue.updateOne(
+              { _id: scheduled._id, status: 'active', threadCloseAt: scheduled.threadCloseAt, gameEndedPromptMessageId: null },
+              { $set: { gameEndedPromptMessageId: gameEndedPrompt.id } },
+            );
           }
         }
         return;
@@ -1133,90 +1175,7 @@ async function handleMessage(message) {
     }
 
     if (response === 'nohost' && session.entries.some(entry => entry.userId === message.author.id)) {
-      if (session.hostIsHighRank) return;
-      if (session.hostLinkReceivedAt) {
-        await message.reply({ content: 'The host has sent the private server link. Reply **yeshost** to the PS check message instead.', allowedMentions: { parse: [] } });
-        return;
-      }
-      const deadline = session.hostLinkDeadlineAt ? new Date(session.hostLinkDeadlineAt).getTime() : 0;
-      if (deadline && Date.now() < deadline) {
-        const secondsLeft = Math.ceil((deadline - Date.now()) / 1000);
-        await message.reply({
-          content: 'The host still has ' + secondsLeft + ' seconds to provide the private server link. You can report **nohost** once the minute is up.',
-          allowedMentions: { parse: [] },
-        });
-        return;
-      }
-
-      const requiredVotes = Math.ceil(session.entries.length / 2);
-      const vote = await PickupQueue.findOneAndUpdate(
-        {
-          _id: session._id,
-          status: 'active',
-          hostUserId: session.hostUserId,
-          noHostVotes: { $ne: message.author.id },
-        },
-        { $addToSet: { noHostVotes: message.author.id } },
-        { new: true },
-      );
-      if (!vote) {
-        const latest = await PickupQueue.findById(session._id);
-        if (latest?.noHostVotes?.includes(message.author.id)) {
-          await message.reply({
-            content: 'You have already voted nohost (' + latest.noHostVotes.length + '/' + requiredVotes + ').',
-            allowedMentions: { parse: [] },
-          });
-        }
-        return;
-      }
-
-      await message.reply({
-        content: 'nohost ' + vote.noHostVotes.length + '/' + requiredVotes,
-        allowedMentions: { parse: [] },
-      });
-      if (vote.noHostVotes.length < requiredVotes) return;
-
-      const failedHostId = vote.hostUserId;
-      const updated = await PickupQueue.findOneAndUpdate(
-        {
-          _id: vote._id,
-          status: 'active',
-          hostUserId: failedHostId,
-          noHostVotes: { $size: vote.noHostVotes.length },
-          failedHostUserIds: { $ne: failedHostId },
-        },
-        {
-          $addToSet: { failedHostUserIds: failedHostId },
-          $set: {
-            status: 'host_vote',
-            hostUserId: null,
-            hostLinkDeadlineAt: null,
-            hostAnnouncementMessageId: null,
-            hostTimeoutMessageId: null,
-            noHostVotes: [],
-          },
-        },
-        { new: true },
-      );
-      if (!updated) return;
-      if (updated.failedHostUserIds.length >= 3) {
-        await message.reply({
-          content: 'Too many hosts were selected and none of them were found. Deleting pickup thread.',
-          allowedMentions: { parse: [] },
-        });
-        await finishPickup(
-          message.client,
-          updated,
-          true,
-          'Too many hosts were selected and none of them were found. Deleting pickup thread. A new queue is open below.',
-        );
-        return;
-      }
-      await message.reply({
-        content: '<@' + failedHostId + '> has been marked as unavailable (' +
-          updated.failedHostUserIds.length + '/3 failed hosts). A new host is needed. Another eligible player can send **host** in this channel.',
-        allowedMentions: { users: [failedHostId] },
-      });
+      await message.reply({ content: 'Use **yes** or **no** after the host PS check is posted.', allowedMentions: { parse: [] } });
       return;
     }
     return;
@@ -1288,6 +1247,8 @@ async function handleChannelDelete(thread, client) {
         hostTimeoutMessageId: null,
         hostReminderSentAt: null,
         hostReminderMessageId: null,
+        hostCheckReminderAt: null,
+        hostCheckReminderMessageId: null,
         hostYesVotes: [],
         hostReadyMessageId: null,
         hostReadyAt: null,
