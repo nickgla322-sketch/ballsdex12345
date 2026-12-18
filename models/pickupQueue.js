@@ -50,6 +50,7 @@ const pickupQueueSchema = new mongoose.Schema({
   hostLinkReceivedAt: { type: Date, default: null },
   hostReminderMessageId: { type: String, default: null },
   hostYesVotes: { type: [String], default: [] },
+  hostPollWinner: { type: String, enum: ['yes', 'no', null], default: null },
   hostReadyMessageId: { type: String, default: null },
   hostReadyAt: { type: Date, default: null },
   gameStartedVotes: { type: [String], default: [] },
