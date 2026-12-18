@@ -8,10 +8,10 @@ const HIGH_RANK_ROLE_ID = '1561183666976202832';
 const TEAM_SIZE = 4;
 const TOTAL_PLAYERS = 8;
 const PLAYERS_PER_POSITION = 2;
-const QUEUE_TIMEOUT = 20 * 60 * 1000;
+const QUEUE_TIMEOUT = 30 * 60 * 1000;
 const HIGH_RANK_WAIT = 60 * 1000;
 const HOST_LINK_WAIT = 60 * 1000;
-const HIGH_RANK_HOST_LINK_WAIT = 25 * 60 * 1000;
+const HIGH_RANK_HOST_LINK_WAIT = 30 * 60 * 1000;
 const SESSION_TIMEOUT = 30 * 60 * 1000;
 const POSITIONS = ['Attacker', 'Midfielder', 'Defender', 'GK'];
 
@@ -152,7 +152,7 @@ function queueEmbed(session) {
       ...positionFields(session.entries),
       { name: 'Players (' + session.entries.length + '/' + TOTAL_PLAYERS + ')', value: session.entries.length + ' of ' + TOTAL_PLAYERS + ' players joined.' + activity, inline: false },
     )
-    .setFooter({ text: 'The queue resets after 20 minutes without any join/leave activity.' })
+    .setFooter({ text: 'The queue resets after 30 minutes without any join/leave activity.' })
     .setTimestamp();
 }
 
@@ -402,7 +402,7 @@ async function finishPickup(client, session, noHost = false, customNotice = null
   await channel.send({
     content: customNotice || (noHost
       ? 'Three hosting attempts ended without a private server link. This pickup has been cancelled. A new queue is open below.'
-      : 'The 30-minute pickup session has ended. A new queue is open below.'),
+      : 'Pickup has ended. A new queue is open below.'),
     allowedMentions: { parse: [] },
   });
   await postQueue(client, reset);
@@ -439,7 +439,7 @@ async function activateHost(client, session, userId, sourceStatus) {
   if (!thread || !thread.isTextBased()) return false;
 
   const announcement = sourceStatus === 'high_rank'
-    ? 'A high rank has been selected, <@' + userId + '> for this pickup. They have **25 minutes** to send the private server (PS) link and get the pickup going with everyone.'
+    ? 'A high rank has been selected, <@' + userId + '> for this pickup. They have **30 minutes** to send the private server (PS) link and get the pickup going with everyone.'
     : '<@' + userId + '> has been elected to host the match. Please send the private server link within **1 minute**.';
   if (updated.hostingMessageId) {
     const prompt = await thread.messages.fetch(updated.hostingMessageId).catch(() => null);
@@ -615,7 +615,7 @@ async function tick(client) {
       return;
     }
     if (session.status === 'active' && session.hostIsHighRank && session.hostLinkDeadlineAt && Date.now() >= new Date(session.hostLinkDeadlineAt).getTime() && !session.hostLinkReceivedAt) {
-      await finishPickup(client, session, false, 'The selected high-rank host did not provide the PS link within 25 minutes. This pickup has been cancelled and a new queue is open below.');
+      await finishPickup(client, session, false, 'Pickup has ended.');
       return;
     }
     if (session.status === 'active' && !session.hostIsHighRank && session.hostLinkDeadlineAt &&
@@ -683,7 +683,7 @@ async function tick(client) {
     // Keep the deadline in the session so early nohost replies are rejected.
     if (['high_rank', 'host_vote', 'active'].includes(session.status) && session.threadCreatedAt) {
       const fallbackCloseAt = session.hostReadyAt
-        ? new Date(session.hostReadyAt).getTime() + 60 * 60 * 1000
+        ? new Date(session.hostReadyAt).getTime() + 30 * 60 * 1000
         : new Date(session.threadCreatedAt).getTime() + SESSION_TIMEOUT;
       const closeAt = session.threadCloseAt ? new Date(session.threadCloseAt).getTime() : fallbackCloseAt;
       if (Date.now() >= closeAt) await finishPickup(client, session, false);
@@ -1104,7 +1104,7 @@ async function handleMessage(message) {
             'At least half of the players confirmed the game never started. This pickup has been cancelled and a new queue is open below.',
           );
         } else if (!isNeverStarted && voteCount >= requiredVotes) {
-          const closeAt = new Date(Date.now() + 20 * 60 * 1000);
+          const closeAt = new Date(Date.now() + 30 * 60 * 1000);
           const scheduled = await PickupQueue.findOneAndUpdate(
             { _id: vote._id, status: 'active', threadCloseAt: null },
             { $set: { threadCloseAt: closeAt } },
@@ -1113,7 +1113,7 @@ async function handleMessage(message) {
           if (scheduled) {
             const players = scheduled.entries.map(entry => '<@' + entry.userId + '>').join(' ');
             await message.channel.send({
-              content: players + '\nMore than half of the players confirmed the game started. Play **one 10-minute game**, with a few extra minutes if you want. This pickup channel will automatically close in **20 minutes**, and then a new pickup queue will be posted.',
+              content: players + '\nMore than half of the players confirmed the game started. Play **one 10-minute game**, with a few extra minutes if you want. This pickup channel will automatically close in **30 minutes**, and then a new pickup queue will be posted.',
               allowedMentions: { users: scheduled.entries.map(entry => entry.userId) },
             });
             if (!scheduled.hostIsHighRank) {
