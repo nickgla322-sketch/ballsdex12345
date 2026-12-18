@@ -18,6 +18,7 @@ const pickupQueueSchema = new mongoose.Schema({
   channelId: { type: String, required: true },
   queueMessageId: { type: String, default: null },
   twoPlayerPingSent: { type: Boolean, default: false },
+  fourPlayerPingSent: { type: Boolean, default: false },
   status: { type: String, enum: ['waiting', 'high_rank', 'host_vote', 'active'], default: 'waiting', index: true },
   entries: { type: [pickupEntrySchema], default: [] },
   positionCounts: {
