@@ -634,7 +634,7 @@ async function tick(client) {
           const players = claimedReminder.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           try {
             const reminderMessage = await sendPinned(thread, {
-              content: players + '\n<@everyone> Did <@' + claimedReminder.hostUserId + '> send the PS link? Type **yes** or **no** in this channel. The first side to reach **4 votes** wins. You do not need to reply to this message.',
+              content: players + '\n@everyone Did <@' + claimedReminder.hostUserId + '> send the PS link? Type **yes** or **no** in this channel. The first side to reach **4 votes** wins. You do not need to reply to this message.',
               allowedMentions: { parse: ['everyone'], users: claimedReminder.entries.map(entry => entry.userId) },
             });
             await PickupQueue.updateOne(
@@ -663,7 +663,7 @@ async function tick(client) {
         if (thread && thread.isTextBased()) {
           const players = claimedSecond.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           const second = await sendPinned(thread, {
-            content: players + '\n<@everyone> Reminder: did <@' + claimedSecond.hostUserId + '> send the PS link? Type **yes** or **no** here. First side to **4 votes** wins.',
+            content: players + '\n@everyone Reminder: did <@' + claimedSecond.hostUserId + '> send the PS link? Type **yes** or **no** here. First side to **4 votes** wins.',
             allowedMentions: { parse: ['everyone'], users: claimedSecond.entries.map(entry => entry.userId) },
           });
           await PickupQueue.updateOne(
@@ -1070,7 +1070,7 @@ async function handleMessage(message) {
         if (response === 'yes') {
           const players = winner.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           const ready = await sendPinned(message.channel, {
-            content: players + '\n<@everyone> The host sent the PS link. Join the host\'s link now. Once the game starts, type **gamestarted** here. If it never starts, type **gameneverstarted**.',
+            content: players + '\n@everyone The host sent the PS link. Join the host\'s link now. Once the game starts, type **gamestarted** here. If it never starts, type **gameneverstarted**.',
             allowedMentions: { parse: ['everyone'], users: vote.entries.map(entry => entry.userId) },
           });
           await PickupQueue.updateOne(
@@ -1197,7 +1197,7 @@ async function handleMessage(message) {
               allowedMentions: { users: scheduled.entries.map(entry => entry.userId) },
             });
             const gameEndedPrompt = await sendPinned(message.channel, {
-              content: '<@everyone> Once the pickup game ends, type **gameended** in this channel to close the pickup channel. **4 players** must vote.',
+              content: '@everyone Once the pickup game ends, type **gameended** in this channel to close the pickup channel. **4 players** must vote.',
               allowedMentions: { parse: ['everyone'] },
             });
             await PickupQueue.updateOne(
