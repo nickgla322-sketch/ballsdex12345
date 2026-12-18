@@ -668,7 +668,10 @@ async function tick(client) {
           });
           await PickupQueue.updateOne(
             { _id: claimedSecond._id, status: 'active', hostUserId: claimedSecond.hostUserId },
-            { $set: { hostCheckReminderMessageId: second.id } },
+            { $set: {
+              hostCheckReminderMessageId: second.id,
+              hostReminderMessageId: claimedSecond.hostReminderMessageId || second.id,
+            } },
           );
         }
       }
