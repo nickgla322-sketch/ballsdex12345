@@ -740,73 +740,40 @@ async function initialize(client) {
       });
     }
 
-    // Every process restart starts a completely fresh pickup cycle. This also
-    // recovers from a private scrim channel that was manually deleted while the bot was offline.
-    if (session.threadId) {
-      const oldThread = await client.channels.fetch(session.threadId).catch(() => null);
-      if (oldThread && typeof oldThread.delete === 'function') {
-        await oldThread.delete('Resetting pickup channel after bot restart').catch(error => {
-          console.warn('[Pickup] Could not delete previous scrim channel:', error.message);
-        });
-      }
+    // Keep the persisted pickup state across restarts. Deadlines and votes are
+    // stored in MongoDB, so tick() can resume overdue work after startup.
+    if (session.status === 'waiting') {
+      await postQueue(client, session);
+      console.log('[Pickup] Restored the existing queue after restart.');
+      return;
     }
 
-    // Remove every previous bot-authored post from the pickup channel so stale
-    // queue embeds, in-progress notices, and join pings cannot remain visible.
-    await deleteBotMessagesInPickupChannel(client, channel);
+    let scrimChannel = session.threadId
+      ? await client.channels.fetch(session.threadId).catch(() => null)
+      : null;
 
-    const reset = await PickupQueue.findOneAndUpdate(
-      { _id: session._id },
-      {
-        $set: {
-          status: 'waiting',
-          entries: [],
-          positionCounts: { Attacker: 0, Midfielder: 0, Defender: 0, GK: 0 },
-          activityLogs: [],
-          lastActivityAt: new Date(),
-          teams: [],
-          twoPlayerPingSent: false,
-      fourPlayerPingSent: false,
-          threadId: null,
-          threadCreatedAt: null,
-          highRankDeadlineAt: null,
-          activeStatusMessageId: null,
-          hostingMessageId: null,
-          hostUserId: null,
-          hostIsHighRank: false,
-          failedHostUserIds: [],
-          hostLinkDeadlineAt: null,
-          hostAnnouncementMessageId: null,
-          hostTimeoutMessageId: null,
-          hostReminderSentAt: null,
-          hostReminderMessageId: null,
-          hostCheckReminderAt: null,
-          hostPollWinner: null,
-          hostVoteMessageId: null,
-          hostCheckReminderMessageId: null,
-          hostYesVotes: [],
-          hostPollWinner: null,
-          hostReadyMessageId: null,
-          hostReadyAt: null,
-      gameNeverStartedVotes: [],
-      gameDecisionReminderAt: null,
-      gameDecisionReminderMessageId: null,
-          gameStartedVotes: [],
-          gameEndedVotes: [],
-          gameEndedPromptMessageId: null,
-          threadCloseAt: null,
-          hostLinkReceivedAt: null,
-          noHostVotes: [],
-          queueMessageId: null,
-          channelId: channel.id,
-          guildId: channel.guildId,
-        },
-      },
-      { new: true },
-    );
+    if (!scrimChannel && session.status === 'high_rank' && !session.threadId) {
+      // Recover a crash that happened after the queue filled but before the
+      // private pickup channel ID was saved.
+      await createHostingChannel(client, session);
+      session = await PickupQueue.findById(session._id);
+      scrimChannel = session?.threadId
+        ? await client.channels.fetch(session.threadId).catch(() => null)
+        : null;
+    }
 
-    await postQueue(client, reset);
-    console.log('[Pickup] Restart cleanup complete. A fresh pickup queue is now active.');
+    if (!scrimChannel) {
+      // A private channel was deleted while the bot was offline, or a saved
+      // active session has no channel to resume. End it safely and reopen queue.
+      const latest = await PickupQueue.findById(session._id);
+      if (latest && ['high_rank', 'host_vote', 'active'].includes(latest.status)) {
+        await finishPickup(client, latest, false,
+          'The previous pickup channel was unavailable after a bot restart. That pickup has been closed and a new queue is open below.');
+      }
+      return;
+    }
+
+    console.log('[Pickup] Restored pickup session ' + session.status + ' in channel ' + scrimChannel.id + '.');
   }, 120000);
 
   if (!ran) {
@@ -1342,4 +1309,28 @@ async function handleChannelDelete(thread, client) {
   console.log('[Pickup] Private scrim channel ' + thread.id + ' was deleted; old pickup posts were cleared and a fresh queue was posted.');
 }
 
-module.exports = { initialize, handleButton, handleSelect, handleMessage, handleThreadDelete: handleChannelDelete, handleChannelDelete };
+async function closeCurrentPickup(client) {
+  const session = await PickupQueue.findOne({
+    key: 'main',
+    status: { $in: ['high_rank', 'host_vote', 'active'] },
+  });
+  if (!session) return false;
+
+  await finishPickup(
+    client,
+    session,
+    false,
+    'This pickup was closed by a High Rank. A new queue is open below.',
+  );
+  return true;
+}
+
+module.exports = {
+  initialize,
+  handleButton,
+  handleSelect,
+  handleMessage,
+  closeCurrentPickup,
+  handleThreadDelete: handleChannelDelete,
+  handleChannelDelete,
+};
