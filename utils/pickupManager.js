@@ -469,21 +469,11 @@ async function activateHost(client, session, userId, sourceStatus) {
     content: announcement,
     allowedMentions: { users: [userId] },
   });
-  let gameEndedPrompt = null;
-  if (sourceStatus === 'high_rank') {
-    const players = updated.entries.map(entry => '<@' + entry.userId + '>').join(' ');
-    gameEndedPrompt = await sendPinned(thread, {
-      content: players + '\nOnce the game ends, type **gameended** in this channel. 4 votes are required, this channel will close and a new pickup queue will open.',
-      allowedMentions: { users: updated.entries.map(entry => entry.userId) },
-    });
-  }
-  const timeoutPrompt = null;
   await PickupQueue.updateOne(
     { _id: updated._id, status: 'active', hostUserId: userId },
     { $set: {
       hostAnnouncementMessageId: announcementMessage.id,
-      hostTimeoutMessageId: timeoutPrompt?.id || null,
-      ...(gameEndedPrompt ? { gameEndedPromptMessageId: gameEndedPrompt.id } : {}),
+      hostTimeoutMessageId: null,
     } },
   );
 
@@ -641,8 +631,8 @@ async function tick(client) {
           const players = claimedReminder.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           try {
             const reminderMessage = await sendPinned(thread, {
-              content: players + '\nDid <@' + claimedReminder.hostUserId + '> send the PS link? Type **yes** or **no** in this channel. The first side to reach **4 votes** wins. You do not need to reply to this message.',
-              allowedMentions: { users: claimedReminder.entries.map(entry => entry.userId) },
+              content: players + '\n<@everyone> Did <@' + claimedReminder.hostUserId + '> send the PS link? Type **yes** or **no** in this channel. The first side to reach **4 votes** wins. You do not need to reply to this message.',
+              allowedMentions: { parse: ['everyone'], users: claimedReminder.entries.map(entry => entry.userId) },
             });
             await PickupQueue.updateOne(
               { _id: claimedReminder._id, status: 'active', hostUserId: claimedReminder.hostUserId },
@@ -670,8 +660,8 @@ async function tick(client) {
         if (thread && thread.isTextBased()) {
           const players = claimedSecond.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           const second = await sendPinned(thread, {
-            content: players + '\nReminder: did <@' + claimedSecond.hostUserId + '> send the PS link? Type **yes** or **no** here. First side to **4 votes** wins.',
-            allowedMentions: { users: claimedSecond.entries.map(entry => entry.userId) },
+            content: players + '\n<@everyone> Reminder: did <@' + claimedSecond.hostUserId + '> send the PS link? Type **yes** or **no** here. First side to **4 votes** wins.',
+            allowedMentions: { parse: ['everyone'], users: claimedSecond.entries.map(entry => entry.userId) },
           });
           await PickupQueue.updateOne(
             { _id: claimedSecond._id, status: 'active', hostUserId: claimedSecond.hostUserId },
@@ -695,7 +685,7 @@ async function tick(client) {
           try {
             const reminder = await sendPinned(thread, {
               content: players + '\nDid the game start? If so, reply **gamestarted**. If it never started, reply **gameneverstarted**.',
-              allowedMentions: { users: claimedReminder.entries.map(entry => entry.userId) },
+              allowedMentions: { parse: ['everyone'], users: claimedReminder.entries.map(entry => entry.userId) },
             });
             await PickupQueue.updateOne(
               { _id: claimedReminder._id, status: 'active', threadCloseAt: null },
