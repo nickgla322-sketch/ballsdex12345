@@ -423,7 +423,6 @@ async function activateHost(client, session, userId, sourceStatus) {
     { $set: {
       status: 'active',
       hostUserId: userId,
-      hostVoteMessageId: null,
       noHostVotes: [],
       hostLinkDeadlineAt: new Date(Date.now() + (sourceStatus === 'high_rank' ? HIGH_RANK_HOST_LINK_WAIT : HOST_LINK_WAIT)),
       hostIsHighRank: sourceStatus === 'high_rank',
@@ -433,7 +432,6 @@ async function activateHost(client, session, userId, sourceStatus) {
       hostReminderMessageId: null,
       hostCheckReminderAt: null,
       hostCheckReminderMessageId: null,
-      hostVoteMessageId: null,
       hostYesVotes: [],
       hostPollWinner: null,
       hostReadyMessageId: null,
@@ -987,6 +985,7 @@ async function handleSelect(interaction) {
           components: [],
           allowedMentions: { parse: [] },
         });
+        await queueMessage.pin().catch(error => console.warn('[Pickup] Could not pin the completed pickup lineup:', error.message));
         await PickupQueue.updateOne({ _id: prepared._id }, { $set: { activeStatusMessageId: queueMessage.id } });
       }
       await createHostingChannel(interaction.client, prepared);
@@ -1084,7 +1083,7 @@ async function handleMessage(message) {
                 hostAnnouncementMessageId: null, hostTimeoutMessageId: null, hostReminderSentAt: null,
                 hostReminderMessageId: null,
                 hostCheckReminderAt: null, hostCheckReminderMessageId: null,
-                hostVoteMessageId: null, hostPollWinner: null,
+                hostPollWinner: null,
                 hostLinkReceivedAt: null, hostYesVotes: [], noHostVotes: [] } },
             { new: true },
           );
