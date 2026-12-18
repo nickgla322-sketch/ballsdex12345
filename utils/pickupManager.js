@@ -687,7 +687,7 @@ async function tick(client) {
           const players = claimedReminder.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           try {
             const reminder = await sendPinned(thread, {
-              content: players + '\nDid the game start? If so, reply **gamestarted**. If it never started, reply **gameneverstarted**.',
+              content: players + '\nDid the game start? If so, type **gamestarted** in this channel. If it never started, type **gameneverstarted**.',
               allowedMentions: { parse: ['everyone'], users: claimedReminder.entries.map(entry => entry.userId) },
             });
             await PickupQueue.updateOne(
@@ -1020,7 +1020,7 @@ async function handleMessage(message) {
         if (session.hostIsHighRank) {
           const players = session.entries.map(entry => '<@' + entry.userId + '>').join(' ');
           const readyPrompt = await sendPinned(message.channel, {
-            content: players + '\nJoin the private server link and play the pickup together with everyone in this queue. Once the game starts, reply **gamestarted**. If the game never starts, reply **gameneverstarted**.',
+            content: players + '\nJoin the private server link and play the pickup together with everyone in this queue. Once the game starts, type **gamestarted** in this channel. If the game never starts, type **gameneverstarted**.',
             allowedMentions: { users: session.entries.map(entry => entry.userId) },
           });
           await PickupQueue.updateOne(
@@ -1112,9 +1112,7 @@ async function handleMessage(message) {
 
       if (response === 'gameended') {
         if (!session.gameEndedPromptMessageId) return;
-        // Count game-ended votes whenever a player replies to the active
-        // pickup's game-ended prompt. The prompt itself establishes the context;
-        // do not gate this on PS-link or gamestarted timestamps.
+        // Count game-ended votes only after the active pickup's game-ended prompt has been sent.
         const vote = await PickupQueue.findOneAndUpdate(
           {
             _id: session._id,
