@@ -4,9 +4,10 @@ const GlobalStaffAction = require('../models/globalStaffActions');
 const GLOBAL_STAFF_ACTION_LIMIT = 3;
 const GLOBAL_STAFF_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
-const WINDOW_MS = 10 * 60 * 1000;
+const WINDOW_MS = 30 * 60 * 1000;
 const MAX_EVENTS = 3;
-const BLOCK_MS = 6 * 60 * 60 * 1000;
+const BLOCK_MS = 12 * 60 * 60 * 1000;
+const COMMAND_COOLDOWN_MESSAGE = 'You have reached the cooldown for using this command too much. You are now on a 12 hour cooldown.';
 
 async function getActiveRateLimit(guildId, moderatorId, action) {
   const key = { guildId, moderatorId, action };
@@ -63,6 +64,60 @@ async function recordRateEvent({ guildId, moderatorId, action, type, targetId })
       },
     },
   );
+}
+
+
+async function getCommandCooldown(guildId, moderatorId, action) {
+  const record = await ModerationRateLimit.findOne({ guildId, moderatorId, action })
+    .select('blockedUntil')
+    .lean();
+  const blockedUntil = record?.blockedUntil ? new Date(record.blockedUntil) : null;
+  return Boolean(blockedUntil && blockedUntil.getTime() > Date.now());
+}
+
+// Record a completed command action. The event history and cooldown live in
+// MongoDB, so they survive process restarts and redeployments.
+async function recordCommandAction({ guildId, moderatorId, action, targetId, distinctTargets = false }) {
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - WINDOW_MS);
+  const key = { guildId, moderatorId, action };
+
+  await ModerationRateLimit.updateOne(
+    key,
+    { $setOnInsert: key },
+    { upsert: true },
+  );
+
+  const record = await ModerationRateLimit.findOne(key).select('events blockedUntil');
+  const existingBlock = record?.blockedUntil ? new Date(record.blockedUntil) : null;
+  if (existingBlock && existingBlock.getTime() > now.getTime()) {
+    return { cooldownStarted: false, active: true };
+  }
+
+  const recentEvents = (record?.events || []).filter(event =>
+    new Date(event.createdAt).getTime() >= cutoff.getTime()
+  );
+
+  if (distinctTargets && recentEvents.some(event => event.targetId === targetId)) {
+    return { cooldownStarted: false, active: false };
+  }
+
+  recentEvents.push({ type: action, targetId: String(targetId), createdAt: now });
+  const cooldownStarted = recentEvents.length >= MAX_EVENTS;
+  const blockedUntil = cooldownStarted ? new Date(now.getTime() + BLOCK_MS) : null;
+
+  await ModerationRateLimit.updateOne(
+    key,
+    {
+      $set: {
+        events: recentEvents.slice(-50),
+        blockedUntil,
+        updatedAt: now,
+      },
+    },
+  );
+
+  return { cooldownStarted, active: cooldownStarted };
 }
 
 async function getGlobalStaffCooldown(guildId) {
@@ -136,6 +191,9 @@ async function releaseGlobalStaffAction(guildId) {
 module.exports = {
   getActiveRateLimit,
   recordRateEvent,
+  getCommandCooldown,
+  recordCommandAction,
+  COMMAND_COOLDOWN_MESSAGE,
   getGlobalStaffCooldown,
   reserveGlobalStaffAction,
   releaseGlobalStaffAction,
