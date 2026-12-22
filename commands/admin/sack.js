@@ -398,17 +398,10 @@ async function sackStaff(interaction, client, user, staffEntry) {
       : `<@${user.id}>'s **${pretty(staffEntry.position)}** record at **${team.name}** ` +
         'has been removed. The user is no longer in the server, so no Discord roles needed changing.';
 
-    if (newCooldownExpiry) {
-      response +=
-        '\n\nYou have sacked **3 different people within 5 minutes**. ' +
-        'You are now on a **6-hour sack cooldown**.';
-    } else {
-      response +=
-        `\n\nSacks in the last 5 minutes: **${recentSackCount}/${SACK_LIMIT}**.`;
-    }
+
 
     return interaction.editReply({
-      content: response,
+      content: cooldownStarted ? COMMAND_COOLDOWN_MESSAGE : response,
       allowedMentions: { parse: [] },
       components: [],
     });
