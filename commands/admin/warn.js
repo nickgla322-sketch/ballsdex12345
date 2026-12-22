@@ -5,7 +5,7 @@ const {
 } = require('discord.js');
 const Warnings = require('../../models/warnings');
 const WarningCase = require('../../models/warningCases');
-const { getActiveRateLimit, recordRateEvent } = require('../../utils/moderationRateLimiter');
+const { getCommandCooldown, recordCommandAction, COMMAND_COOLDOWN_MESSAGE } = require('../../utils/moderationRateLimiter');
 const { randomInt } = require('crypto');
 
 const ALLOWED_ROLE_IDS = [
@@ -100,8 +100,8 @@ module.exports = {
     }
 
     try {
-      if (await getActiveRateLimit(interaction.guild.id, interaction.user.id, 'warnings')) {
-        return interaction.reply({ content: 'You cannot use this command right now.', flags: MessageFlags.Ephemeral });
+      if (await getCommandCooldown(interaction.guild.id, interaction.user.id, 'warn')) {
+        return interaction.reply({ content: COMMAND_COOLDOWN_MESSAGE, flags: MessageFlags.Ephemeral });
       }
     } catch (error) {
       console.error('Failed to check moderator warning restriction:', error);
@@ -208,17 +208,17 @@ module.exports = {
     }
 
     const caseId = warningCase.caseId;
+    let cooldownStarted = false;
     try {
-      await recordRateEvent({
+      const result = await recordCommandAction({
         guildId: interaction.guild.id,
         moderatorId: interaction.user.id,
-        action: 'warnings',
-        type: 'warn',
+        action: 'warn',
         targetId: target.id,
-        threshold: 3,
       });
+      cooldownStarted = result.cooldownStarted;
     } catch (error) {
-      console.error('Failed to update moderator warning rate limit:', error);
+      console.error('Failed to record moderator warning cooldown:', error);
     }
     const reachesBanThreshold = totalPoints >= BAN_THRESHOLD;
     let punishment = 'No automatic punishment was applied.';
@@ -350,6 +350,6 @@ module.exports = {
     let response = `Warned <@${target.id}> for **${offense.label}** (+${offense.points} points). Their total is now **${totalPoints}**.\nCase ID: **${caseId}**\n${punishment}`;
     if (!dmSent) response += '\nTheir DM could not be delivered.';
     if (punishmentError) response += '\nThe punishment failed; please check the bot permissions and take action manually.';
-    return interaction.editReply({ content: response });
+    return interaction.editReply({ content: cooldownStarted ? COMMAND_COOLDOWN_MESSAGE : response });
   },
 };
