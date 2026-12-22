@@ -1,6 +1,6 @@
 const { SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('discord.js');
 const { logModerationAction } = require('../../utils/moderationLogger');
-const { getActiveRateLimit, recordRateEvent } = require('../../utils/moderationRateLimiter');
+const { recordRateEvent, getGlobalStaffCooldown, reserveGlobalStaffAction, releaseGlobalStaffAction } = require('../../utils/moderationRateLimiter');
 
 const FULL_STAFF_MANAGEMENT_ROLE_IDS = ['1374495075819847680', '1561183666976202832', '1374495070157406219', '1374495064901812285', '1374495059470188636', '1374495054231638107'];
 const EXECUTIVE_DIRECTOR_ROLE_ID = '1374495070157406219';
@@ -69,8 +69,13 @@ module.exports = {
     if (!hasFullAccess && !isExecutiveDirector && !isVicePresident && !hasModOverseerAccess && !hasMediaOverseerAccess && !hasGovernanceAccess) {
       return interaction.reply({ content: 'You do not have permission to use this command.', flags: MessageFlags.Ephemeral });
     }
-    if (await getActiveRateLimit(interaction.guild.id, interaction.user.id, 'staff_management')) {
-      return interaction.reply({ content: 'You cannot use this command right now.', flags: MessageFlags.Ephemeral });
+    const globalCooldown = await getGlobalStaffCooldown(interaction.guild.id);
+    if (globalCooldown.active) {
+      const timestamp = Math.floor(globalCooldown.blockedUntil.getTime() / 1000);
+      return interaction.reply({
+        content: `The global hire/fire limit has been reached. Nobody can use /hire or /fire until <t:${timestamp}:F> (<t:${timestamp}:R>).`,
+        flags: MessageFlags.Ephemeral,
+      });
     }
 
     const targetUser = interaction.options.getUser('member', true);
@@ -100,7 +105,22 @@ module.exports = {
     try {
       const role = await interaction.guild.roles.fetch(rank.roleId);
       if (!role) return interaction.editReply({ content: `The ${rank.name} role could not be found.` });
-      await target.roles.add(role, `Hired by ${interaction.user.tag}: ${reason}`);
+      const reservation = await reserveGlobalStaffAction(interaction.guild.id);
+      if (!reservation.allowed) {
+        const cooldown = await getGlobalStaffCooldown(interaction.guild.id);
+        const timestamp = cooldown.blockedUntil ? Math.floor(cooldown.blockedUntil.getTime() / 1000) : null;
+        return interaction.editReply({
+          content: timestamp
+            ? `The global hire/fire limit has been reached. Nobody can use /hire or /fire until <t:${timestamp}:F> (<t:${timestamp}:R>).`
+            : 'The global hire/fire limit has been reached. Nobody can use /hire or /fire right now.',
+        });
+      }
+      try {
+        await target.roles.add(role, `Hired by ${interaction.user.tag}: ${reason}`);
+      } catch (error) {
+        await releaseGlobalStaffAction(interaction.guild.id);
+        throw error;
+      }
     } catch (error) {
       console.error('Failed to hire staff member:', error);
       return interaction.editReply({ content: 'Could not assign that staff role. Check the bot role position and permissions.' });
