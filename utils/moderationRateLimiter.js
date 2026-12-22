@@ -1,4 +1,8 @@
 const ModerationRateLimit = require('../models/moderationRateLimits');
+const GlobalStaffAction = require('../models/globalStaffActions');
+
+const GLOBAL_STAFF_ACTION_LIMIT = 3;
+const GLOBAL_STAFF_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 const WINDOW_MS = 10 * 60 * 1000;
 const MAX_EVENTS = 3;
@@ -61,4 +65,78 @@ async function recordRateEvent({ guildId, moderatorId, action, type, targetId })
   );
 }
 
-module.exports = { getActiveRateLimit, recordRateEvent };
+async function getGlobalStaffCooldown(guildId) {
+  const record = await GlobalStaffAction.findOne({ guildId }).select('blockedUntil count').lean();
+  const now = Date.now();
+  if (record?.blockedUntil && new Date(record.blockedUntil).getTime() > now) {
+    return { active: true, blockedUntil: new Date(record.blockedUntil), count: record.count || 0 };
+  }
+  return { active: false, blockedUntil: null, count: record?.count || 0 };
+}
+
+// Atomically reserves one of the three shared daily actions. The third
+// reservation starts the 24-hour cooldown for every user and both commands.
+async function reserveGlobalStaffAction(guildId) {
+  const now = new Date();
+  try {
+    await GlobalStaffAction.findOneAndUpdate(
+      { guildId },
+      { $setOnInsert: { guildId, count: 0, blockedUntil: null } },
+      { upsert: true, new: true },
+    );
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+  }
+
+  await GlobalStaffAction.updateOne(
+    { guildId, blockedUntil: { $ne: null, $lte: now } },
+    { $set: { count: 0, blockedUntil: null } },
+  );
+
+  const record = await GlobalStaffAction.findOneAndUpdate(
+    {
+      guildId,
+      count: { $lt: GLOBAL_STAFF_ACTION_LIMIT },
+      $or: [{ blockedUntil: null }, { blockedUntil: { $lte: now } }],
+    },
+    { $inc: { count: 1 } },
+    { new: true },
+  );
+
+  if (!record) return { allowed: false };
+
+  if (record.count >= GLOBAL_STAFF_ACTION_LIMIT) {
+    const blockedUntil = new Date(now.getTime() + GLOBAL_STAFF_COOLDOWN_MS);
+    await GlobalStaffAction.updateOne(
+      { guildId, count: { $gte: GLOBAL_STAFF_ACTION_LIMIT } },
+      { $set: { blockedUntil } },
+    );
+    return { allowed: true, blockedUntil };
+  }
+
+  return { allowed: true, blockedUntil: null };
+}
+
+// Undo a reservation if Discord rejects the role change, so failed actions
+// do not consume the shared allowance.
+async function releaseGlobalStaffAction(guildId) {
+  const record = await GlobalStaffAction.findOneAndUpdate(
+    { guildId, count: { $gt: 0 } },
+    { $inc: { count: -1 } },
+    { new: true },
+  );
+  if (record && record.count < GLOBAL_STAFF_ACTION_LIMIT) {
+    await GlobalStaffAction.updateOne(
+      { guildId, count: { $lt: GLOBAL_STAFF_ACTION_LIMIT } },
+      { $set: { blockedUntil: null } },
+    );
+  }
+}
+
+module.exports = {
+  getActiveRateLimit,
+  recordRateEvent,
+  getGlobalStaffCooldown,
+  reserveGlobalStaffAction,
+  releaseGlobalStaffAction,
+};
