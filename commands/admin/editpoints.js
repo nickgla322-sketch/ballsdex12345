@@ -1,6 +1,7 @@
 const { SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('discord.js');
 const Warnings = require('../../models/warnings');
 const { logModerationAction } = require('../../utils/moderationLogger');
+const { getCommandCooldown, recordCommandAction, COMMAND_COOLDOWN_MESSAGE } = require('../../utils/moderationRateLimiter');
 
 const EDIT_ROLE_IDS = ['1374495054231638107', '1374495059470188636', '1374495087509114901', '1374495075819847680']; // President, Vice President, Mod Overseer, League Coordinator
 const LOG_CHANNEL_ID = '1374495867691597976';
@@ -32,6 +33,10 @@ module.exports = {
       return interaction.reply({ content: 'You do not have permission to use this command.', flags: MessageFlags.Ephemeral });
     }
 
+    if (await getCommandCooldown(interaction.guild.id, interaction.user.id, 'editpoints')) {
+      return interaction.reply({ content: COMMAND_COOLDOWN_MESSAGE, flags: MessageFlags.Ephemeral });
+    }
+
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const target = interaction.options.getUser('member', true);
     const newPoints = interaction.options.getInteger('points', true);
@@ -46,6 +51,19 @@ module.exports = {
       { upsert: true, new: false, setDefaultsOnInsert: true },
     );
     const oldPoints = record?.points || 0;
+    let cooldownStarted = false;
+    try {
+      const result = await recordCommandAction({
+        guildId: interaction.guild.id,
+        moderatorId: interaction.user.id,
+        action: 'editpoints',
+        targetId: target.id,
+        distinctTargets: true,
+      });
+      cooldownStarted = result.cooldownStarted;
+    } catch (error) {
+      console.error('Failed to record editpoints cooldown:', error);
+    }
 
     await logModerationAction({
       guildId: interaction.guild.id,
@@ -77,6 +95,6 @@ module.exports = {
       console.error('Failed to log warning point edit:', error);
     }
 
-    return interaction.editReply(`Updated <@${target.id}> from **${oldPoints}** to **${newPoints}** warning points.`);
+    return interaction.editReply(cooldownStarted ? COMMAND_COOLDOWN_MESSAGE : `Updated <@${target.id}> from **${oldPoints}** to **${newPoints}** warning points.`);
   },
 };
