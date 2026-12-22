@@ -16,17 +16,11 @@ const {
 } = require('../../utils/permissions');
 
 const { logAction } = require('../../utils/logger');
+const { getCommandCooldown, recordCommandAction, COMMAND_COOLDOWN_MESSAGE } = require('../../utils/moderationRateLimiter');
 
 const Teams = require('../../models/teams');
 const Staffs = require('../../models/staffs');
 
-const SACK_LIMIT = 3;
-const SACK_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
-const SACK_COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6 hours
-
-// Tracks successful sacks by the person using the command.
-const sackHistory = new Map();
-const sackCooldowns = new Map();
 
 // Prevents the same person from processing multiple sacks at once.
 const activeSacks = new Set();
@@ -69,69 +63,6 @@ function getTeamLogoUrl(emoji) {
   return `https://cdn.discordapp.com/emojis/${match[1]}.${extension}?size=256&quality=lossless`;
 }
 
-function getCooldownMessage(expiry) {
-  const remaining = Math.max(0, expiry - Date.now());
-  const totalMinutes = Math.ceil(remaining / (60 * 1000));
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-
-  return (
-    `You have reached the sack limit. You must wait **${hours}h ${minutes}m** ` +
-    'before sacking another person.'
-  );
-}
-
-function getActiveSacks(userId) {
-  const cutoff = Date.now() - SACK_WINDOW_MS;
-
-  const recent = (sackHistory.get(userId) || []).filter(
-    sack => sack.timestamp > cutoff
-  );
-
-  sackHistory.set(userId, recent);
-
-  return recent;
-}
-
-function recordSack(actorId, targetUserId) {
-  const recent = getActiveSacks(actorId);
-
-  // Count each target only once within the five-minute window.
-  // Removing multiple positions from the same person counts as one person.
-  if (!recent.some(sack => sack.targetUserId === targetUserId)) {
-    recent.push({
-      targetUserId,
-      timestamp: Date.now(),
-    });
-  }
-
-  sackHistory.set(actorId, recent);
-
-  if (recent.length >= SACK_LIMIT) {
-    const expiry = Date.now() + SACK_COOLDOWN_MS;
-
-    sackCooldowns.set(actorId, expiry);
-    sackHistory.delete(actorId);
-
-    return expiry;
-  }
-
-  return null;
-}
-
-function getCurrentCooldown(userId) {
-  const expiry = sackCooldowns.get(userId);
-
-  if (!expiry) return null;
-
-  if (Date.now() >= expiry) {
-    sackCooldowns.delete(userId);
-    return null;
-  }
-
-  return expiry;
-}
-
 module.exports = {
   data: new SlashCommandBuilder()
     .setName('sack')
@@ -161,11 +92,9 @@ module.exports = {
     }
 
     const actorId = interaction.user.id;
-    const cooldownExpiry = getCurrentCooldown(actorId);
-
-    if (cooldownExpiry) {
+    if (await getCommandCooldown(interaction.guild.id, actorId, 'sack')) {
       return interaction.reply({
-        content: getCooldownMessage(cooldownExpiry),
+        content: COMMAND_COOLDOWN_MESSAGE,
         flags: MessageFlags.Ephemeral,
       });
     }
@@ -328,11 +257,9 @@ async function sackStaff(interaction, client, user, staffEntry) {
   const actorId = interaction.user.id;
 
   // Check again when the position is actually being processed.
-  const cooldownExpiry = getCurrentCooldown(actorId);
-
-  if (cooldownExpiry) {
+  if (await getCommandCooldown(interaction.guild.id, actorId, 'sack')) {
     return interaction.editReply({
-      content: getCooldownMessage(cooldownExpiry),
+      content: COMMAND_COOLDOWN_MESSAGE,
       components: [],
     });
   }
@@ -399,9 +326,20 @@ async function sackStaff(interaction, client, user, staffEntry) {
       });
     }
 
-    // Record the sack after the staff record has been removed.
-    // The third distinct person sacked within five minutes triggers the cooldown.
-    const newCooldownExpiry = recordSack(actorId, user.id);
+    // Record only completed sacks. MongoDB persistence keeps this restriction
+    // active across restarts and redeployments.
+    let cooldownStarted = false;
+    try {
+      const result = await recordCommandAction({
+        guildId: interaction.guild.id,
+        moderatorId: actorId,
+        action: 'sack',
+        targetId: user.id,
+      });
+      cooldownStarted = result.cooldownStarted;
+    } catch (error) {
+      console.error('Failed to record sack cooldown:', error);
+    }
 
     const guild = interaction.guild;
 
@@ -453,8 +391,6 @@ async function sackStaff(interaction, client, user, staffEntry) {
       embeds: [embed],
       allowedMentions: { parse: [] },
     });
-
-    const recentSackCount = getActiveSacks(actorId).length;
 
     let response = member
       ? `<@${user.id}> has been removed from the **${pretty(staffEntry.position)}** ` +
