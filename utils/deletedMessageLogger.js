@@ -133,59 +133,61 @@ async function logDeletedMessage(message, client) {
       return;
     }
 
-    const mentions = [...new Set([deleter?.id, authorId, ALERT_USER_ID].filter(Boolean))];
-    const mentionText = mentions.map(id => `<@${id}>`).join(' ');
+    const responsibleIds = [...new Set([deleter?.id, authorId].filter(Boolean))];
+    const pingIds = [...new Set([...responsibleIds, ALERT_USER_ID])];
+
+    // Keep the alert and actual user pings outside the embeds so Discord notifies them.
+    await logChannel.send({
+      content: `RESULTS DELETED <@${ALERT_USER_ID}>${responsibleIds.length ? ` ${responsibleIds.map(id => `<@${id}>`).join(' ')}` : ''}`,
+      allowedMentions: { users: pingIds }
+    });
+
     const deleterText = deleter
       ? `<@${deleter.id}> (${deleter.tag || deleter.username})`
       : 'Unknown (Discord did not provide a matching moderation audit-log entry)';
     const authorText = authorId ? `<@${authorId}> (${authorTag})` : authorTag;
 
-    const lines = [
-      '**RESULTS DELETED**',
-      mentionText,
+    const details = [
       `**Deleted by:** ${deleterText}`,
       `**Posted by:** ${authorText}`,
       `**Channel:** <#${SOURCE_CHANNEL_ID}>`,
       `**Message ID:** ${message.id}`,
+      '',
       '**Original message:**',
-      ...splitText(saved?.content ?? message.content ?? '')
+      saved?.content ?? message.content ?? '[No text content]'
     ];
 
     for (const attachment of saved?.attachments || []) {
-      lines.push(`**Attachment:** ${attachment.name || 'file'} - ${attachment.url}`);
+      details.push('', `**Attachment:** ${attachment.name || 'file'} - ${attachment.url}`);
     }
     for (const embed of saved?.embeds || []) {
       const embedText = [
         embed.title, embed.description, embed.url,
         ...(embed.fields || []).flatMap(field => [field.name, field.value])
       ].filter(Boolean).join('\n');
-      if (embedText) lines.push(`**Embedded content:**\n${embedText}`);
+      if (embedText) details.push('', `**Original embed content:**\n${embedText}`);
     }
 
-    let first = true;
-    let buffer = '';
-    for (const line of lines) {
-      for (const piece of splitText(line, 1700)) {
-        if ((buffer + (buffer ? '\n' : '') + piece).length > 1850) {
-          await logChannel.send({
-            content: buffer,
-            ...(first ? { allowedMentions: { users: mentions } } : { allowedMentions: { parse: [] } })
-          });
-          first = false;
-          buffer = '';
-        }
-        buffer += (buffer ? '\n' : '') + piece;
-      }
+    const fullDetails = details.join('\n');
+    const chunks = [];
+    for (let i = 0; i < fullDetails.length; i += 3900) {
+      chunks.push(fullDetails.slice(i, i + 3900));
     }
-    if (buffer) {
-      await logChannel.send({
-        content: buffer,
-        ...(first ? { allowedMentions: { users: mentions } } : { allowedMentions: { parse: [] } })
-      });
+    if (!chunks.length) chunks.push('[No message content was available.]');
+
+    const { EmbedBuilder } = require('discord.js');
+    for (let i = 0; i < chunks.length; i++) {
+      const embed = new EmbedBuilder()
+        .setColor(0xE74C3C)
+        .setTitle(i === 0 ? 'RESULTS DELETED' : 'RESULTS DELETED - CONTINUED')
+        .setDescription(chunks[i])
+        .setFooter({ text: `Deleted message ID: ${message.id}${chunks.length > 1 ? ` | Part ${i + 1}/${chunks.length}` : ''}` })
+        .setTimestamp(new Date());
+
+      await logChannel.send({ embeds: [embed], allowedMentions: { parse: [] } });
     }
   } catch (error) {
     console.error('Failed to log deleted message:', error);
   }
 }
-
 module.exports = { saveMessage, backfillChannel, logDeletedMessage };
