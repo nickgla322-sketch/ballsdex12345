@@ -67,6 +67,11 @@ keepAlive();
     try {
       await require('./utils/deletedMessageLogger').backfillChannel(client);
       console.log('✅ Deleted-message history is ready.');
+    } catch (error) {
+      console.error('❌ Failed to backfill deleted-message history:', error);
+    }
+
+    try {
       await require('./utils/pickupManager').initialize(client);
       console.log('✅ Automatic pickup queue initialized.');
     } catch (error) {
