@@ -105,10 +105,26 @@ async function findDeleter(message) {
   return null;
 }
 
-function splitText(value, max = 1700) {
+// Split without dropping any characters. Prefer line/word boundaries so continuation
+// embeds remain readable, while keeping each description below Discord's 4,096 limit.
+function splitText(value, max = 3900) {
   const text = value || '[No text content]';
   const chunks = [];
-  for (let i = 0; i < text.length; i += max) chunks.push(text.slice(i, i + max));
+  let remaining = text;
+
+  while (remaining.length > max) {
+    let splitAt = remaining.lastIndexOf('\n', max);
+    if (splitAt < max * 0.5) splitAt = remaining.lastIndexOf(' ', max);
+    if (splitAt < max * 0.5) splitAt = max;
+
+    chunks.push(remaining.slice(0, splitAt));
+    remaining = remaining.slice(splitAt);
+    if (remaining.startsWith('\n') || remaining.startsWith(' ')) {
+      remaining = remaining.slice(1);
+    }
+  }
+
+  if (remaining.length) chunks.push(remaining);
   return chunks;
 }
 
@@ -169,11 +185,9 @@ async function logDeletedMessage(message, client) {
     }
 
     const fullDetails = details.join('\n');
-    const chunks = [];
-    for (let i = 0; i < fullDetails.length; i += 3900) {
-      chunks.push(fullDetails.slice(i, i + 3900));
-    }
-    if (!chunks.length) chunks.push('[No message content was available.]');
+    // Each chunk is sent as its own Discord message, avoiding the 10-embed
+    // per-message ceiling and ensuring very long originals are not truncated.
+    const chunks = splitText(fullDetails, 3900);
 
     const { EmbedBuilder } = require('discord.js');
     for (let i = 0; i < chunks.length; i++) {
