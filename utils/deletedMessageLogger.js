@@ -113,15 +113,12 @@ function splitText(value, max = 3900) {
   let remaining = text;
 
   while (remaining.length > max) {
-    let splitAt = remaining.lastIndexOf('\n', max);
-    if (splitAt < max * 0.5) splitAt = remaining.lastIndexOf(' ', max);
+    let splitAt = remaining.lastIndexOf('\n', max - 1) + 1;
+    if (splitAt < max * 0.5) splitAt = remaining.lastIndexOf(' ', max - 1) + 1;
     if (splitAt < max * 0.5) splitAt = max;
 
     chunks.push(remaining.slice(0, splitAt));
     remaining = remaining.slice(splitAt);
-    if (remaining.startsWith('\n') || remaining.startsWith(' ')) {
-      remaining = remaining.slice(1);
-    }
   }
 
   if (remaining.length) chunks.push(remaining);
