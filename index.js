@@ -65,6 +65,8 @@ keepAlive();
     console.log(`🤖 Logged in as ${client.user.tag}`);
 
     try {
+      await require('./utils/deletedMessageLogger').backfillChannel(client);
+      console.log('✅ Deleted-message history is ready.');
       await require('./utils/pickupManager').initialize(client);
       console.log('✅ Automatic pickup queue initialized.');
     } catch (error) {
