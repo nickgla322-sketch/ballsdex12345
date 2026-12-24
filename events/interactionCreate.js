@@ -11,6 +11,15 @@ module.exports = {
       return;
     }
 
+    // Restrict slash commands to the official GFC server.
+    if (interaction.isChatInputCommand() && interaction.guildId !== '1276972644440346674') {
+      await interaction.reply({
+        content: 'GFC Bot commands are only usable in the official GFC server.',
+        flags: require('discord.js').MessageFlags.Ephemeral,
+      }).catch(() => {});
+      return;
+    }
+
 
     // Automatic pickup position selection
     if (interaction.isStringSelectMenu() && interaction.customId === 'pickup_position_select') {
